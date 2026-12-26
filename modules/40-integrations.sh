@@ -48,6 +48,10 @@ rm -rf /etc/skel/.cache /etc/skel/.local/state \
 systemctl enable greetd.service
 systemctl set-default graphical.target
 
+# The Handbrake joystick service is always on from boot. ujust setup-handbrake
+# writes the device choice and the USB rule.
+systemctl enable handbrake.service
+
 # Install Bazaar from Flathub on first boot. Fedora's Flatpak remote is not
 # used. Flathub is set up by /usr/share/flatpak/remotes.d/flathub.flatpakrepo.
 systemctl enable flatpak-preinstall.service

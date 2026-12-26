@@ -76,12 +76,23 @@ sudoif command *args:
     sudoif {{ command }} {{ args }}
 
 # Build the container image with Podman.
-# The optional arguments are the image name and tag, for example:
-# just build myimage mytag
-build $target_image=image_name $tag=default_tag:
+# The optional arguments are the image name, tag and variant, for example:
+# just build myimage mytag generic
+
+# The variant is generic (the default) or nvidia.
+build $target_image=image_name $tag=default_tag $variant="generic":
     #!/usr/bin/env bash
 
     set -euox pipefail
+
+    VARIANT="{{ variant }}"
+    case "${VARIANT}" in
+        generic|nvidia) ;;
+        *)
+            echo "ERROR: unknown variant: ${VARIANT} (use generic or nvidia)" >&2
+            exit 1
+            ;;
+    esac
 
     BUILD_ARGS=()
     LABELS=()
@@ -107,7 +118,7 @@ build $target_image=image_name $tag=default_tag:
     LABELS+=("--label" "org.opencontainers.image.vendor={{ repo_organization }}")
 
     # Build the image with Podman.
-    PODMAN_BUILD_ARGS=("${BUILD_ARGS[@]}" "${LABELS[@]}" --pull=newer --tag "${target_image}:${tag}" --file Containerfile)
+    PODMAN_BUILD_ARGS=("${BUILD_ARGS[@]}" "${LABELS[@]}" --target "${VARIANT}" --pull=newer --tag "${target_image}:${tag}" --file Containerfile)
 
     podman build "${PODMAN_BUILD_ARGS[@]}" .
 

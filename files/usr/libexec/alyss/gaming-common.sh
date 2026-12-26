@@ -1,0 +1,332 @@
+# shellcheck shell=bash
+# Helpers shared by the gaming setup commands. Sourced, not run.
+NO_HESI_DIR=/usr/share/alyss/nohesi
+PROTON_PIN=GE-Proton11-19
+CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/alyss-gaming"
+
+# shellcheck source=/dev/null
+. "$NO_HESI_DIR/common.sh"
+
+step() { printf '\n== %s ==\n' "$*"; }
+note() { printf '  %s\n' "$*"; }
+ok() { printf '  [OK] %s\n' "$*"; }
+warn() { printf '  [NOTE] %s\n' "$*" >&2; }
+fail() {
+    printf 'Error: %s\n' "$*" >&2
+    exit 1
+}
+
+# Find Steam, Assetto Corsa and its Proton prefix. Prints a plain message when
+# one of them is missing.
+find_game_or_fail() {
+    load_config
+    if ! (find_game) >/dev/null 2>&1; then
+        fail "Steam and Assetto Corsa were not found. Install Steam, install Assetto Corsa, start it once from Steam, close Steam and run this command again."
+    fi
+    find_game
+}
+
+use_pinned_proton() {
+    TOOL="$STEAM/compatibilitytools.d/$PROTON_PIN"
+    PROTON="$TOOL/proton"
+}
+
+nh_wine() { WINEPREFIX="$PFX" WINEDEBUG=-all "$TOOL/files/bin/wine" "$@"; }
+nh_proton_run() { proton_env; "$PROTON" run "$@"; }
+
+# Download a file to the cache. A partial file from an earlier run resumes.
+download() {
+    local url=$1 dest=$2
+    mkdir -p "$(dirname "$dest")"
+    if [[ -s $dest ]]; then
+        return 0
+    fi
+    note "Downloading: $url"
+    curl -fL --retry 3 -C - -o "$dest" "$url"
+}
+
+install_geproton() {
+    local tool="$STEAM/compatibilitytools.d/$PROTON_PIN"
+    if [[ -x "$tool/proton" ]]; then
+        ok "$PROTON_PIN is already installed"
+    else
+        local tgz="$CACHE/$PROTON_PIN-x86_64.tar.gz" url
+        mkdir -p "$CACHE" "$STEAM/compatibilitytools.d"
+        if [[ ! -s $tgz ]]; then
+            url=$(curl -fsSL --max-time 30 \
+                "https://api.github.com/repos/GloriousEggroll/proton-ge-custom/releases/tags/$PROTON_PIN" 2>/dev/null |
+                python3 -c 'import sys, json
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+for a in d.get("assets", []):
+    if a.get("name", "").endswith("-x86_64.tar.gz"):
+        print(a.get("browser_download_url", ""))
+        break' 2>/dev/null)
+            [[ -n $url ]] || url="https://github.com/GloriousEggroll/proton-ge-custom/releases/download/$PROTON_PIN/$PROTON_PIN-x86_64.tar.gz"
+            download "$url" "$tgz" || fail "Could not download $PROTON_PIN."
+        fi
+        note "Extracting $PROTON_PIN. This takes a few minutes."
+        if ! tar -xzf "$tgz" -C "$STEAM/compatibilitytools.d"; then
+            fail "Could not extract $PROTON_PIN."
+        fi
+        if [[ ! -x "$tool/proton" ]]; then
+            local other
+            other=$(find "$STEAM/compatibilitytools.d" -mindepth 1 -maxdepth 1 -type d \
+                -name "$PROTON_PIN*" ! -path "$tool" 2>/dev/null | head -1)
+            if [[ -n $other && -x "$other/proton" ]]; then
+                mv "$other" "$tool"
+            fi
+        fi
+        rm -f "$tgz"
+        [[ -x "$tool/proton" ]] || fail "$PROTON_PIN was not installed correctly."
+        ok "$PROTON_PIN installed"
+    fi
+    use_pinned_proton
+    ensure_wintrust || true
+    if grep -qa 'unknown digest algorithm' "$tool/files/lib/wine/x86_64-windows/wintrust.dll" 2>/dev/null; then
+        ok "The wintrust fix is present in $PROTON_PIN"
+    else
+        fail "The wintrust fix is missing from $PROTON_PIN."
+    fi
+}
+
+setup_prefix_registry() {
+    local e rc=0
+    for e in MicrosoftEdgeUpdate.exe MicrosoftEdgeUpdateSetup.exe \
+        MicrosoftEdgeWebView2RuntimeInstallerX64.exe setup.exe msedgewebview2.exe; do
+        nh_wine reg add "HKCU\\Software\\Wine\\AppDefaults\\$e" /v Version /d win10 /f >/dev/null 2>&1 || rc=1
+    done
+    nh_wine reg add "HKCU\\Software\\Wine\\AppDefaults\\NoHesiLauncher.exe" /v Version /d win11 /f >/dev/null 2>&1 || rc=1
+    if [[ $rc -eq 0 ]]; then
+        ok "The prefix runs WebView2 as Windows 10 and the launcher as Windows 11"
+    else
+        warn "The prefix registry could not be fully written"
+    fi
+}
+
+webview2_dir() {
+    local wv
+    wv=$(find "$PFX/drive_c/Program Files (x86)/Microsoft/EdgeWebView/Application" \
+        -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' 2>/dev/null | sort -V | tail -1)
+    if [[ -n $wv && -f "$wv/msedgewebview2.exe" ]]; then
+        printf '%s\n' "$wv"
+        return 0
+    fi
+    return 1
+}
+
+install_webview2() {
+    local wvdir
+    local exe="$CACHE/MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
+    local log="$CACHE/webview2-install.log"
+    if wvdir=$(webview2_dir); then
+        ok "The WebView2 runtime is already in the prefix ($(basename "$wvdir"))"
+        return 0
+    fi
+    mkdir -p "$CACHE"
+    if [[ ! -s $exe ]]; then
+        note "Downloading the WebView2 runtime from Microsoft (about 150 MB)"
+        download "https://go.microsoft.com/fwlink/?linkid=2124701" "$exe" ||
+            fail "Could not download the WebView2 runtime."
+    fi
+    note "Installing the WebView2 runtime in the prefix. This takes 1 to 3 minutes."
+    nh_proton_run "$exe" /silent /install >"$log" 2>&1 || true
+    if wvdir=$(webview2_dir); then
+        ok "The WebView2 runtime is installed ($(basename "$wvdir"))"
+        rm -f "$exe"
+        return 0
+    fi
+    warn "The WebView2 runtime was not installed automatically. Log: $log"
+    warn "Run the installer again from the command line, see the README."
+    return 1
+}
+
+install_launcher() {
+    local dir="$PFX/drive_c/users/steamuser/AppData/Local/NoHesi Launcher"
+    local exe="$dir/NoHesiLauncher.exe"
+    local log="$CACHE/nohesi-install.log"
+    local setup="$CACHE/NoHesiLauncher-Setup.exe"
+    if [[ -f $exe ]]; then
+        ok "No Hesi Launcher is already installed"
+        return 0
+    fi
+    mkdir -p "$CACHE"
+    if [[ ! -s $setup ]]; then
+        note "Downloading No Hesi Launcher (about 105 MB)"
+        download "https://cdn.nohesi.gg/assets/launcher/NoHesiLauncher-Setup.exe" "$setup" ||
+            fail "Could not download No Hesi Launcher."
+    fi
+    note "Installing No Hesi Launcher in the prefix"
+    nh_proton_run "$setup" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART >"$log" 2>&1 || true
+    if [[ ! -f $exe ]]; then
+        note "The silent install did not finish. The installer window will open."
+        nh_proton_run "$setup" >"$log" 2>&1 || true
+    fi
+    if [[ -f $exe ]]; then
+        ok "No Hesi Launcher is installed"
+        rm -f "$setup"
+        return 0
+    fi
+    warn "No Hesi Launcher was not installed (log: $log)."
+    return 1
+}
+
+install_user_scripts() {
+    if bash "$NO_HESI_DIR/install.sh"; then
+        ok "Commands and menu entries are installed for this user"
+    else
+        fail "The command installer failed."
+    fi
+}
+
+install_d3dcompiler() {
+    local dst="$PFX/drive_c/windows/system32/d3dcompiler_47.dll"
+    ensure_d3dcompiler || fail "Microsoft's d3dcompiler_47.dll could not be installed."
+    if [[ -f $dst && ! -L $dst && $(stat -c %s "$dst" 2>/dev/null || echo 0) -gt 1000000 ]]; then
+        ok "Microsoft d3dcompiler_47.dll is in the prefix"
+    else
+        fail "Microsoft d3dcompiler_47.dll is missing from the prefix."
+    fi
+}
+
+install_cm() {
+    local exe="$GAME/AssettoCorsa.exe"
+    local bak="$GAME/AssettoCorsa.exe.bak"
+    local new="$GAME/AssettoCorsa.exe.alyss-new"
+    local zip="$CACHE/Content.Manager.zip" url
+
+    if [[ -f $exe ]] && grep -qa 'Content Manager' "$exe" 2>/dev/null; then
+        ok "Content Manager is already installed as AssettoCorsa.exe"
+        return 0
+    fi
+    mkdir -p "$CACHE"
+    url=$(curl -fsSL --max-time 30 \
+        "https://api.github.com/repos/gro-ove/actools/releases/latest" 2>/dev/null |
+        python3 -c 'import sys, json
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+for a in d.get("assets", []):
+    if a.get("name", "").lower().endswith(".zip"):
+        print(a.get("browser_download_url", ""))
+        break' 2>/dev/null)
+    [[ -n $url ]] || url="https://acstuff.club/app/latest.zip"
+    download "$url" "$zip" || fail "Could not download Content Manager."
+    if ! python3 - "$zip" "$new" <<'PY'
+import sys, zipfile
+z = zipfile.ZipFile(sys.argv[1])
+for n in z.namelist():
+    if n.replace("\\", "/").rstrip("/").split("/")[-1].lower() == "content manager.exe":
+        open(sys.argv[2], "wb").write(z.read(n))
+        sys.exit(0)
+sys.exit(1)
+PY
+    then
+        rm -f "$new"
+        fail "Content Manager was not found in the download."
+    fi
+    if [[ -f $exe && ! -f $bak ]]; then
+        mv -f "$exe" "$bak"
+        note "The original AssettoCorsa.exe is saved as AssettoCorsa.exe.bak"
+    fi
+    mv -f "$new" "$exe"
+    if grep -qa 'Content Manager' "$exe" 2>/dev/null; then
+        rm -f "$zip"
+        ok "Content Manager is installed as AssettoCorsa.exe"
+    else
+        fail "Content Manager is not valid after installation."
+    fi
+}
+
+# Install Custom Shaders Patch 0.3.1: dwrite.dll and the extension folder go
+# next to acs.exe. Existing files are replaced; extra files are left alone.
+install_csp() {
+    local zip="$CACHE/lights-patch-v0.3.1.zip"
+    download "https://acstuff.club/patch/?get=0.3.1" "$zip" ||
+        fail "Could not download Custom Shaders Patch 0.3.1."
+    if ! python3 - "$zip" "$GAME" <<'PY'
+import os, shutil, sys, zipfile
+zpath, game = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(zpath) as z:
+    names = z.namelist()
+    if "dwrite.dll" not in names:
+        sys.exit(1)
+    for info in z.infolist():
+        name = info.filename.replace("\\", "/")
+        parts = [p for p in name.split("/") if p not in ("", ".")]
+        if not parts or ".." in parts:
+            continue
+        if parts[0] != "extension" and name != "dwrite.dll":
+            continue
+        target = os.path.join(game, *parts)
+        if info.is_dir():
+            os.makedirs(target, exist_ok=True)
+            continue
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        tmp = target + ".alyss-new"
+        with z.open(info) as src, open(tmp, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+        os.replace(tmp, target)
+PY
+    then
+        fail "Custom Shaders Patch 0.3.1 could not be installed."
+    fi
+    rm -f "$zip"
+    if [[ -f "$GAME/dwrite.dll" && -d "$GAME/extension" ]]; then
+        ok "Custom Shaders Patch 0.3.1 is installed"
+    else
+        fail "Custom Shaders Patch 0.3.1 files are missing after installation."
+    fi
+}
+
+# Set the Proton version and the Steam start options for Assetto Corsa.
+# With keep_nohesi=1 the start options stay on nohesi-launcher when they
+# already use it.
+apply_steam_settings() {
+    local launch=$1 keep_nohesi=${2:-0}
+    local cfg="$STEAM/config/config.vdf" lc="" out rc=0
+
+    if pgrep -u "$UID" -x steam >/dev/null 2>&1; then
+        warn "Steam is running. Close Steam and run this command again to apply the Steam settings."
+        return 1
+    fi
+    lc=$(find "$STEAM/userdata" -mindepth 3 -maxdepth 3 -path '*/config/localconfig.vdf' \
+        -printf '%T@ %p\n' 2>/dev/null | sort -nr | head -1 | cut -d' ' -f2- || true)
+    if [[ -f $cfg ]]; then
+        if out=$(python3 "$NO_HESI_DIR/vdf_set.py" set-compat-tool "$cfg" "$APPID" "$PROTON_PIN" 2>&1); then
+            ok "Steam: Assetto Corsa uses $PROTON_PIN ($out)"
+        else
+            warn "Steam: the Proton version was not set ($out)"
+            rc=1
+        fi
+    else
+        warn "Steam: $cfg was not found"
+        rc=1
+    fi
+    if [[ -n $lc ]]; then
+        if [[ $keep_nohesi == 1 ]]; then
+            out=$(python3 "$NO_HESI_DIR/vdf_set.py" get-launch-options "$lc" "$APPID" 2>/dev/null || true)
+            if [[ $out == *nohesi-launcher* ]]; then
+                ok "Steam: Assetto Corsa still starts through No Hesi Launcher"
+                return "$rc"
+            fi
+        fi
+        if out=$(python3 "$NO_HESI_DIR/vdf_set.py" set-launch-options "$lc" "$APPID" "$launch" 2>&1); then
+            ok "Steam: Assetto Corsa start options are set ($out)"
+        else
+            warn "Steam: the start options were not set ($out)"
+            rc=1
+        fi
+    else
+        warn "Steam: localconfig.vdf was not found in $STEAM/userdata"
+        rc=1
+    fi
+    return "$rc"
+}
+
+cleanup_downloads() {
+    rm -rf "$CACHE"
+}

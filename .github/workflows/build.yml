@@ -65,6 +65,7 @@ jobs:
           # Image names must be lowercase.
           echo "IMAGE_REGISTRY=${IMAGE_REGISTRY,,}" >> ${GITHUB_ENV}
           echo "IMAGE_NAME=${IMAGE_NAME,,}" >> ${GITHUB_ENV}
+          echo "NVIDIA_IMAGE_NAME=${IMAGE_NAME}-nvidia" >> ${GITHUB_ENV}
 
       - name: Install Cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
@@ -85,21 +86,38 @@ jobs:
               "${image}"
           done
 
-      # Build the container image.
-      - name: Build Image
-        id: build-image
+      # Build the generic image for AMD, Intel and other x86_64 hardware.
+      - name: Build Generic Image
+        id: build-generic
         run: |
           just build \
             ${IMAGE_NAME} \
-            ${DEFAULT_TAG}
+            ${DEFAULT_TAG} \
+            generic
 
-      # Split the image into smaller layers with Chunkah so updates are faster.
+      # Build the NVIDIA image with the signed NVIDIA open driver.
+      - name: Build NVIDIA Image
+        id: build-nvidia
+        run: |
+          just build \
+            ${NVIDIA_IMAGE_NAME} \
+            ${DEFAULT_TAG} \
+            nvidia
+
+      # Split the images into smaller layers with Chunkah so updates are faster.
       # See https://github.com/coreos/chunkah for details.
-      - name: Rechunk with Chunkah
-        id: rechunk
+      - name: Rechunk Generic Image
+        id: rechunk-generic
         run: |
           just rechunk \
             ${IMAGE_NAME} \
+            ${DEFAULT_TAG}
+
+      - name: Rechunk NVIDIA Image
+        id: rechunk-nvidia
+        run: |
+          just rechunk \
+            ${NVIDIA_IMAGE_NAME} \
             ${DEFAULT_TAG}
 
       - name: Generate Build Tags
@@ -113,13 +131,17 @@ jobs:
           echo "${alias_tags}"
           echo "alias_tags=${alias_tags}" >> $GITHUB_OUTPUT
 
-      - name: Tag Image
+      - name: Tag Images
         id: tag-images
         env:
           ALIAS_TAGS: ${{ steps.gen-build-tags.outputs.alias_tags }}
         run: |
           just tag-images \
             "${IMAGE_NAME}" \
+            "${DEFAULT_TAG}" \
+            "${ALIAS_TAGS}"
+          just tag-images \
+            "${NVIDIA_IMAGE_NAME}" \
             "${DEFAULT_TAG}" \
             "${ALIAS_TAGS}"
 
@@ -140,12 +162,11 @@ jobs:
           ALIAS_TAGS: ${{ steps.gen-build-tags.outputs.alias_tags }}
         run: |
           set -euox pipefail
-          # This image has Universal Blue's NVIDIA driver, so publish it
-          # under the alyss-nvidia name as well.
-          NVIDIA_IMAGE_NAME="${IMAGE_NAME}-nvidia"
+          # Each image is pushed under its own name: alyss is the generic
+          # image and alyss-nvidia has the signed NVIDIA driver.
           for name in "${IMAGE_NAME}" "${NVIDIA_IMAGE_NAME}"; do
             for tag in ${ALIAS_TAGS}; do
-              podman push --digestfile="/tmp/digestfile-${name}" ${IMAGE_NAME}:${tag} ${IMAGE_REGISTRY}/${name}:${tag}
+              podman push --digestfile="/tmp/digestfile-${name}" "${name}:${tag}" "${IMAGE_REGISTRY}/${name}:${tag}"
             done
           done
 
@@ -155,7 +176,7 @@ jobs:
           echo "digest=${digest}" >> $GITHUB_OUTPUT
           echo "nvidia_digest=${nvidia_digest}" >> $GITHUB_OUTPUT
 
-      # Sign the image with the repository cosign key. Store the private key
+      # Sign each image with the repository cosign key. Store the private key
       # as the SIGNING_SECRET repository secret. See the README for details.
       - name: Sign container image
         id: sign-image
@@ -171,7 +192,6 @@ jobs:
           # https://github.com/coreos/rpm-ostree/issues/5509
           for ref in \
             "${IMAGE_REGISTRY}/${IMAGE_NAME}@${DIGEST}" \
-            "${IMAGE_REGISTRY}/${IMAGE_NAME}-nvidia@${NVIDIA_DIGEST}"; do
+            "${IMAGE_REGISTRY}/${NVIDIA_IMAGE_NAME}@${NVIDIA_DIGEST}"; do
             cosign sign -y --new-bundle-format=false --use-signing-config=false --key env://COSIGN_PRIVATE_KEY "${ref}"
           done
-

@@ -2,7 +2,8 @@
 
 A small, opinionated Fedora bootc image for a Wayland desktop built around
 [Niri](https://github.com/niri-wm/niri) and
-[Mandara Shell](https://github.com/theHamdiz/mandara).
+[Mandara Shell](https://github.com/theHamdiz/mandara). It also has a gaming
+setup with native Steam, performance tools and `ujust` commands.
 
 ## Base image
 
@@ -27,15 +28,28 @@ What is already included in the base:
 
 Trade-offs compared with other options:
 
-- No RPM Fusion and no automatic update service from Universal Blue (Fedora
-  bootc includes `bootc-fetch-apply-updates.timer` for automatic image updates;
-  rollback is handled by bootc as usual).
+- RPM Fusion is enabled during the image build only, to install native Steam
+  and the hardware video drivers. Module 90 removes its repository files again.
+  Fedora bootc includes `bootc-fetch-apply-updates.timer` for automatic image
+  updates; rollback is handled by bootc as usual.
 - `rpm-ostree` and `dnf5` are available at build time; runtime package layering
   is not the intended way to customise the image.
 - Ubuntu/custom mainline kernels and uBlue codecs are not present. The `ujust`
   command is available for Alyss recipes; the full Universal Blue recipe set is
-  not included. Alyss adds the Universal Blue signed OGC kernel and NVIDIA
-  open driver, as described below; add only what the image needs.
+  not included. Alyss adds the Universal Blue signed OGC kernel and the NVIDIA
+  open driver in its own image, as described below; add only what the image needs.
+
+## Images
+
+Alyss publishes two signed x86_64 images:
+
+- `ghcr.io/<owner>/alyss`: the generic image. It has the signed OGC kernel and
+  no NVIDIA driver. It works on AMD, Intel and other x86_64 hardware.
+- `ghcr.io/<owner>/alyss-nvidia`: the NVIDIA image. It has the signed OGC
+  kernel and the signed NVIDIA open driver.
+
+Both images have the same desktop, gaming tools and `ujust` commands. Disk
+images from `build-disk.yml` use the generic image.
 
 ## Repository layout
 
@@ -44,14 +58,17 @@ Containerfile                  Modular image build (one RUN layer per module)
 image.env                      Image name, description and build defaults
 modules/                       Build modules, each with one responsibility
   05-branding.sh               Alyss identity, version derived from the Fedora base
-  10-system.sh                 Audio, network, Bluetooth, power, keyring, FUSE, Flatpak, fonts, fastfetch
-  15-ogc-kernel-nvidia.sh      Universal Blue signed OGC kernel and NVIDIA open driver
+  10-system.sh                 Audio, network, Bluetooth, power, keyring, FUSE, Flatpak, fonts, tools
+  15-ogc-kernel.sh             Universal Blue signed OGC kernel
+  16-nvidia.sh                 Universal Blue signed NVIDIA open driver (NVIDIA image only)
   20-niri.sh                   Niri, Wayland stack, portals, terminal and tools
+  22-gaming.sh                 Steam, GameMode, MangoHud, Gamescope, video drivers, firmware
   25-skwir.sh                  Skwir file manager from its Fedora repository
   30-mandara.sh                Verified, version-pinned Mandara release RPM
   35-homebrew.sh               Homebrew dependencies and services from Universal Blue
   40-integrations.sh           System files, login manager, services, user defaults
-  90-finalize.sh               Package manager cleanup
+  90-finalize.sh               Remove build repositories, caches and logs
+src/handbrake/handbrake.c      Handbrake USB bridge source, built in a throwaway stage
 files/                         Files copied into the image root (/)
   etc/niri/config.kdl          Default Niri configuration
   etc/skel/.config/niri/       Per-user Niri config that includes Mandara's drop-in
@@ -63,9 +80,15 @@ files/                         Files copied into the image root (/)
   etc/systemd/system/greetd.service.d/50-mandara-console.conf
   usr/bin/ujust                Run the installed ujust recipes
   usr/libexec/eac/check-anticheat.sh  Easy Anti-Cheat readiness checks
+  usr/libexec/alyss/           Setup scripts for the gaming ujust commands
+  usr/lib/systemd/system/handbrake.service  Handbrake joystick service
+  usr/lib/udev/rules.d/70-handbrake.rules  Handbrake joystick access rule
+  usr/lib/modules-load.d/uinput.conf  Load uinput at boot
   usr/lib/bootc/kargs.d/10-fortnite-eac.toml  Easy Anti-Cheat kernel arguments
   usr/share/ublue-os/justfile  ujust recipe imports
   usr/share/ublue-os/just/10-eac.just  ujust EAC recipes
+  usr/share/ublue-os/just/20-gaming.just  ujust gaming recipes
+  usr/share/alyss/nohesi/      No Hesi and Content Manager runtime files
   usr/share/flatpak/remotes.d/flathub.flatpakrepo  Flathub system remote
   usr/share/flatpak/preinstall.d/bazaar.preinstall  Bazaar preinstall list
   usr/lib/systemd/system/flatpak-preinstall.service  First-boot Bazaar install
@@ -83,12 +106,20 @@ with a bind-mounted build context. A module only touches its own concern:
 
 - **10-system**: packages shared by every session, including FUSE 2 and FUSE 3
   (`fuse`, `fuse-libs`, `fuse3`, `fuse3-libs`) so AppImages run for all users,
-  `flatpak` for Flathub applications, and `just` for `ujust`.
-- **15-ogc-kernel-nvidia**: replaces the Fedora kernel with the signed OGC
-  kernel, installs the signed NVIDIA open driver and verifies both signatures.
-  It also installs the tools used by the Secure Boot and EAC checks (`mokutil`,
+  `flatpak` for Flathub applications, Python for the game setup scripts,
+  `usbutils` and `libusb1` for the Handbrake bridge, and `just` for `ujust`.
+- **15-ogc-kernel**: replaces the Fedora kernel with the signed OGC kernel,
+  verifies its signature, checks the BPF LSM and builds the initramfs. It also
+  installs the tools used by the Secure Boot and EAC checks (`mokutil`,
   `sbsigntools`, `openssl`, `kmod` and `tpm2-tools`).
+- **16-nvidia**: adds the signed NVIDIA open driver and its signed modules in
+  the NVIDIA image, rebuilds the initramfs and checks all five module
+  signatures. In the generic image it does nothing and fails if NVIDIA modules
+  are present.
 - **20-niri**: the compositor and its Wayland/portal dependencies.
+- **22-gaming**: native Steam, GameMode, MangoHud, Gamescope, AMD and Intel
+  hardware video decode, GPU firmware and CPU microcode. It enables GameMode's
+  user service.
 - **25-skwir**: installs Skwir from its Fedora repository, checks its files and
   removes other file managers. Skwir is the only file manager.
 - **30-mandara**: the Mandara Shell release. To update Mandara, change
@@ -97,9 +128,11 @@ with a bind-mounted build context. A module only touches its own concern:
   image, installs the packages Homebrew needs and enables the setup service
   and update timers.
 - **40-integrations**: declarative files, login manager, services (including
-  `flatpak-preinstall.service` for Bazaar), removal of other app stores and the
-  per-user defaults generated with `mandara setup`.
-- **90-finalize**: removes package manager caches and logs.
+  `flatpak-preinstall.service` for Bazaar and `handbrake.service`), removal of
+  other app stores and the per-user defaults generated with `mandara setup`.
+- **90-finalize**: removes the build-only package repositories (Skwir, RPM
+  Fusion and the Universal Blue Copr), package manager caches, logs and
+  temporary files.
 
 Optional packages can be added as a new module (for example
 `modules/50-optional.sh`) without touching the other modules.
@@ -167,6 +200,128 @@ Fedora 45 has no GTK4 portal package, so the GTK portal in Fedora
 user portal config in `~/.config/xdg-desktop-portal/`, which takes priority
 over the system file.
 
+## Gaming
+
+Alyss installs native Steam, not Flatpak Steam. The game setup commands use the
+Steam library and Proton prefix in the user's home. The gaming packages are
+chosen for AMD, Intel and NVIDIA systems:
+
+- `steam` and `steam-devices` from RPM Fusion nonfree and Fedora.
+- `gamemode`: CPU governor and priority tweaks while a game runs. The
+  `gamemoded` user service is enabled for all users.
+- `mangohud`: FPS and hardware overlay. Set `MANGOHUD=1` in
+  `~/.config/nohesi-linux/config` to show it.
+- `gamescope`: micro-compositor with scaling and frame limiting.
+- `mesa-va-drivers-freeworld` from RPM Fusion free: hardware H.264 and H.265
+  decode on AMD GPUs. Fedora's Mesa does not include these codecs.
+- `intel-media-driver` from RPM Fusion nonfree: hardware video decode on Intel
+  GPUs.
+- `ntsync-autoload`: loads the NTSYNC kernel module at boot for Wine and
+  Proton.
+- `amd-gpu-firmware`, `intel-gpu-firmware`, `amd-ucode-firmware` and
+  `intel-ucode-firmware`: GPU firmware and CPU microcode updates.
+
+The NVIDIA image also gets the signed NVIDIA open driver from
+`ghcr.io/ublue-os/akmods-nvidia-open:ogc-45`. Both images keep Mesa and the
+AMD/Intel firmware, so laptops with an integrated GPU work too.
+
+### Content Manager and No Hesi
+
+Two `ujust` commands set up Assetto Corsa with Content Manager or No Hesi
+Launcher:
+
+```bash
+ujust setup-content-manager
+ujust setup-no-hesi
+```
+
+Steam must be installed and Assetto Corsa must be started once from Steam
+before these commands run. Both commands are safe to run again. They do these
+steps:
+
+- Download GE-Proton 11-19 into the Steam compatibility tools folder and apply
+  the wintrust fix that No Hesi and Custom Shaders Patch need.
+- Copy Microsoft's `d3dcompiler_47.dll` into the game prefix.
+- Install the commands `nohesi-launcher`, `ac-content-manager` and
+  `nohesi-repair` in `~/.local/bin`, with menu entries and icons.
+- Set Assetto Corsa to use GE-Proton 11-19 in Steam. `setup-no-hesi` sets the
+  Steam start options to `nohesi-launcher %command%`; `setup-content-manager`
+  sets `ac-content-manager %command%` unless No Hesi Launcher is already set.
+- Remove the download cache when the command finishes.
+
+`setup-content-manager` downloads Content Manager and installs it as
+`AssettoCorsa.exe` (the original is saved as `AssettoCorsa.exe.bak`). It also
+downloads **Custom Shaders Patch 0.3.1** from `acstuff.club` and installs
+`dwrite.dll` and the `extension` folder next to `acs.exe`.
+
+`setup-no-hesi` installs the Microsoft WebView2 runtime and No Hesi Launcher in
+the game prefix, sets the Windows version registry entries for WebView2 and the
+launcher, and repairs the CSP cache if it exists. The No Hesi Launcher installs
+or updates Custom Shaders Patch on its first start.
+
+The No Hesi scripts use the Steam folder, the game library and the Proton
+prefix from the current user. They work with Assetto Corsa in any Steam library.
+The launchers use GE-Proton 11-19 when it is installed, so the wintrust fix
+stays active. The runtime files come from `/usr/share/alyss/nohesi/`. Read
+`common.sh` and the desktop entries there for the details.
+
+### Handbrake
+
+A USB handbrake is exposed as a normal joystick called **Handbrake**. The
+service starts at boot, before anyone logs in. It creates the Handbrake joystick
+at start and waits for the USB device, so the joystick is always there, even
+when the handbrake is not connected or not in use.
+
+```bash
+ujust setup-handbrake
+ujust setup-handbrake 1021:1888
+```
+
+Without an argument, the command shows the full `lsusb` list and asks for the
+device ID (for example `1021:1888`). It checks that the ID is in the list, asks
+for confirmation, then writes:
+
+- `/etc/handbrake.conf` with the selected device ID.
+- `/etc/udev/rules.d/70-handbrake.rules` with the matching USB rule and the
+  rules for `/dev/uinput` and the Handbrake joystick.
+
+The root helper reloads udev, loads `uinput` (it also loads at boot from
+`/usr/lib/modules-load.d/uinput.conf`) and restarts `handbrake.service`. The
+service is enabled in the image, so the setup works from the next boot too.
+The bridge binary is built from `src/handbrake/handbrake.c` during the image
+build and needs `libusb1` at runtime.
+
+The bridge reads the first interrupt IN endpoint of the selected device. It
+supports single-axis handbrakes with a button byte followed by a 16-bit
+little-endian axis (3 or more bytes, optional second axis in bytes 3 and 4) or
+a single 8-bit axis (2-byte report). It scales full 16-bit axes to the
+joystick range when a device reports values above 32767. The joystick is named
+`Handbrake` in the kernel, in the service and in the logs.
+
+In Assetto Corsa, open **Options > Controls > Handbrake**, pull the lever and
+choose **Handbrake axis X**. If the brake works backwards, turn on **Invert**.
+
+### Deadband
+
+```bash
+ujust setup-deadband
+```
+
+[Deadband](https://github.com/broroeror/deadband) is a configuration app for
+supported GameSir controllers, the Logitech G502 X and some Glorious and Razer
+mice. The command downloads the latest x86_64 AppImage from the Deadband
+releases, installs it in `~/.local/share/deadband/Deadband.AppImage`, adds the
+`deadband` command, the menu entry and the icon, and removes the download. The
+AppImage includes Python, Qt and hidapi, so no Python packages are needed.
+
+The command also downloads Deadband's udev rules for its supported devices
+(GameSir, Logitech G502 X, Glorious and Razer) and installs them in
+`/etc/udev/rules.d/` with `pkexec`. The rules use the `uaccess` tag and the
+`70-` prefix, so they sort before `73-seat-late.rules` and give the local
+session user access without running Deadband as root. If the rule step is
+skipped, Deadband still starts; run the command again to install the rules,
+then unplug and reconnect the device once.
+
 ## Homebrew
 
 Alyss includes Homebrew from Universal Blue's `ghcr.io/ublue-os/brew:latest`
@@ -184,31 +339,31 @@ updates. Run `brew` as a normal user, not as root.
 
 ## OGC kernel, NVIDIA and Secure Boot
 
-Alyss uses the **OGC kernel** from the Open Gaming Collective and the
-**NVIDIA open driver**, both built and signed by **Universal Blue** with its
+Alyss uses the **OGC kernel** from the Open Gaming Collective in both images.
+The **NVIDIA open driver** is built and signed by **Universal Blue** and is in
+the NVIDIA image only. Universal Blue signs the kernel and modules with its
 kernel signing key (`4E:5C:68:47:4C:B1:33:FD:89:84:D9:59:97:62:CE:CE:91:00:C3:E6:CD:8A:97:09:AE:AA:BD:85:DD:9E:70:D1`).
-The OGC kernel is the only kernel in the image. `modules/15-ogc-kernel-nvidia.sh`
+The OGC kernel is the only kernel in both images. `modules/15-ogc-kernel.sh`
 removes the Fedora kernel and fails the build if any other kernel remains.
 
-Both the kernel and the NVIDIA driver come from one Universal Blue akmods
-image, `ghcr.io/ublue-os/akmods-nvidia-open:ogc-45`, so the signed NVIDIA
-module always matches the installed kernel. The public key and support files
-come from `ghcr.io/ublue-os/akmods:ogc-45` (`ublue-os-akmods-addons`). The
+The kernel comes from `ghcr.io/ublue-os/akmods:ogc-45`. The NVIDIA driver and
+its modules come from `ghcr.io/ublue-os/akmods-nvidia-open:ogc-45`, so the
+signed NVIDIA modules always match the installed kernel. The public key and
+support files come from the common akmods image (`ublue-os-akmods-addons`). The
 build verifies the kernel signature with `sbverify` against Universal Blue's
-certificate, checks that every NVIDIA module is signed by `ublue kernel`, and
-checks that the kernel enables the BPF LSM. The build workflow verifies the
-cosign signature of both akmods images and the Homebrew image with Universal
-Blue's image key before it builds Alyss. No module is signed locally.
+certificate in both images. The NVIDIA build also checks that every NVIDIA
+module is signed by Universal Blue's key. The build workflow verifies the
+cosign signature of the akmods and Homebrew images with Universal Blue's image
+key before it builds Alyss. No module is signed locally.
 
 These packages are published for **x86_64 only**, so the image build requires
 x86_64. NVIDIA Open supports GeForce RTX 20, 30, 40 and 50 series and GTX 16
-series (Turing and newer). Older cards are not supported.
+series (Turing and newer). Older cards are not supported by the NVIDIA image.
 
-The image is published as `ghcr.io/<owner>/alyss-nvidia` for NVIDIA systems.
-The same image is also published as `ghcr.io/<owner>/alyss`. Both names point
-to the same signed image with the OGC kernel and all five NVIDIA modules signed
-with Universal Blue's Secure Boot key. The build fails if any module does not
-verify against `/etc/pki/akmods/certs/akmods-ublue.der`.
+`/usr/lib/alyss/variant` marks the image type (`generic` or `nvidia`). In the
+generic image, `ujust check-anticheat` skips the NVIDIA module check because
+the image has no NVIDIA driver. All other checks, including the signed OGC
+kernel and the signed loaded modules, run in both images.
 
 Secure Boot uses the Fedora shim and GRUB from the base image and Universal
 Blue's key as a Machine Owner Key (MOK). The key is installed at
@@ -230,10 +385,11 @@ use Secure Boot:
 `ujust check-anticheat` runs the full readiness check: Secure Boot, MOK keys
 (only well-known keys, and the Universal Blue key is enrolled), TPM 2.0,
 measured boot, OGC kernel (running and only kernel), kernel and NVIDIA module
-signatures, loaded module signatures, IOMMU with passthrough disabled, kernel
-lockdown in integrity mode, kexec disabled and the BPF LSM. If the EAC kernel
-arguments are missing, `ujust check-anticheat --set-kargs` sets them for the
-next boot. `ujust check-anticheat --unset-kargs` removes them again, but keeps
+signatures (NVIDIA image only), loaded module signatures, IOMMU with
+passthrough disabled, kernel lockdown in integrity mode, kexec disabled and the
+BPF LSM. If the EAC kernel arguments are missing,
+`ujust check-anticheat --set-kargs` sets them for the next boot.
+`ujust check-anticheat --unset-kargs` removes them again, but keeps
 `intel_iommu=on` when VFIO passthrough is configured. Both commands show the
 `rpm-ostree kargs` command and ask for confirmation first. The check script is
 `/usr/libexec/eac/check-anticheat.sh`; the recipes are in
@@ -329,12 +485,27 @@ Required runtime packages used by Mandara are split between `modules/10-system.s
 ## Build and usage
 
 ```bash
-just build                       # build localhost/alyss:latest with podman
-just build-qcow2                 # build a QCOW2 VM image with bootc-image-builder
-just build-iso                   # build an installer ISO
+just build                       # build the generic image as localhost/alyss:latest
+just build alyss-nvidia latest nvidia  # build the NVIDIA image
+just build-qcow2                 # build a QCOW2 VM image from the generic image
+just build-iso                   # build an installer ISO from the generic image
 just lint                        # shellcheck all Bash scripts
 just check                       # check Justfile syntax
 ```
+
+`just build` takes the image name, tag and variant (`generic` or `nvidia`).
+`generic` is the default. The workflow builds both images, pushes them under
+their own names and signs both with the repository cosign key (`cosign.pub` and
+the `SIGNING_SECRET` repository secret):
+
+- `ghcr.io/<owner>/alyss`
+- `ghcr.io/<owner>/alyss-nvidia`
+
+GitHub Actions also builds the qcow2 and anaconda ISO images in
+`build-disk.yml` from the generic image. The NVIDIA modules themselves are
+signed with Universal Blue's Secure Boot key, not a self-signed key. The build
+checks all five modules against that key and stops if a signature does not
+match.
 
 Switch a bootc system to a locally built image (the image must be in root's
 containers storage, see the Justfile and README instructions in the recipes):
@@ -342,11 +513,3 @@ containers storage, see the Justfile and README instructions in the recipes):
 ```bash
 sudo bootc switch --transport containers-storage localhost/alyss:latest
 ```
-
-GitHub Actions builds and pushes `ghcr.io/<owner>/alyss` and
-`ghcr.io/<owner>/alyss-nvidia` (the same signed x86_64 image), and
-(`build-disk.yml`) the qcow2/anaconda ISO images. Both image names are signed
-with the repository's cosign key (`cosign.pub` and the `SIGNING_SECRET`
-repository secret). The NVIDIA kernel modules themselves are signed with
-Universal Blue's Secure Boot key, not a self-signed key; the build verifies all
-five modules against that key and stops if a signature does not match.

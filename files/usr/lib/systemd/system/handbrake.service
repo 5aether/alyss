@@ -1,0 +1,14 @@
+[Unit]
+Description=Handbrake virtual joystick
+After=systemd-modules-load.service systemd-udevd.service
+Wants=systemd-modules-load.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/handbrake
+Restart=always
+RestartSec=2
+Nice=-5
+
+[Install]
+WantedBy=multi-user.target

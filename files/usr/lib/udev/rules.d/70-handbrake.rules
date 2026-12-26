@@ -1,0 +1,5 @@
+# Handbrake: give the local session access to /dev/uinput and to the created
+# Handbrake joystick event node. The ujust setup-handbrake command adds a rule
+# for the selected USB device in /etc/udev/rules.d/70-handbrake.rules.
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="Handbrake", TAG+="uaccess"

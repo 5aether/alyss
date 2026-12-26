@@ -13,4 +13,5 @@ dnf5 install -y --setopt=install_weak_deps=False \
     google-noto-sans-fonts google-noto-color-emoji-fonts \
     rsms-inter-fonts jetbrains-mono-fonts \
     fuse fuse-libs fuse3 fuse3-libs flatpak \
+    python3 usbutils libusb1 \
     just xdg-utils wl-clipboard fastfetch

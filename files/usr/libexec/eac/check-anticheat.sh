@@ -17,6 +17,9 @@ REQUIREMENTS_URL="https://www.easy.ac/support/articles#linux-setup"
 WELL_KNOWN_KEYS='Canonical Ltd\. Master Certificate Authority|Fedora Secure Boot CA|Universal Blue|Debian Secure Boot CA|openSUSE Secure Boot CA|SUSE Linux Enterprise Secure Boot CA|Rocky Linux Secure Boot Root CA|Microsoft (Corporation )?UEFI CA|AlmaLinux Secure Boot CA'
 
 UBLUE_CERT=/etc/pki/akmods/certs/akmods-ublue.der
+VARIANT_FILE=/usr/lib/alyss/variant
+VARIANT=generic
+[[ -r $VARIANT_FILE ]] && VARIANT=$(<"$VARIANT_FILE")
 KVER=$(uname -r)
 KERNEL="/usr/lib/modules/${KVER}/vmlinuz"
 WORK=$(mktemp -d)
@@ -479,8 +482,11 @@ else
     fi
 fi
 
-# 9. The NVIDIA modules are signed with Universal Blue's key.
-if (( ! UBLUE_PEM_OK )); then
+# 9. The NVIDIA modules are signed with Universal Blue's key. The generic
+# image has no NVIDIA driver, so this check applies only to the NVIDIA image.
+if [[ $VARIANT != nvidia ]]; then
+    skip "Signed NVIDIA modules" "The generic image does not include the NVIDIA driver"
+elif (( ! UBLUE_PEM_OK )); then
     fail "Signed NVIDIA modules" "Couldn't read Universal Blue's certificate at ${UBLUE_CERT}"
 else
     missing=()

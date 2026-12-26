@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Content Manager
+Comment=Content Manager for Assetto Corsa
+Exec=ac-content-manager
+Icon=ac-content-manager
+Categories=Game;
+StartupWMClass=assettocorsa.exe
+Terminal=false

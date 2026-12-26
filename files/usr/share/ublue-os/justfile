@@ -1,4 +1,5 @@
 import "just/10-eac.just"
+import "just/20-gaming.just"
 
 # Show the list of commands.
 [private]
