@@ -1,5 +1,5 @@
-# greetd runs Mandara Login (in cage) as the system login screen.
-# Niri is the Wayland session offered after sign-in.
+# greetd runs Mandara Login in cage as the login screen.
+# Niri is the Wayland session offered after login.
 [terminal]
 vt = 1
 

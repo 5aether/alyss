@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# System packages and services shared by every session:
-# audio, networking, Bluetooth, power/disk/user services used by Mandara Studio,
-# keyring, fonts and basic desktop integration.
+# Base packages and services for every session: audio, networking, Bluetooth,
+# power and disk tools, keyring, FUSE for AppImages, Flatpak, fonts and basic
+# desktop tools.
 set -euo pipefail
 
 dnf5 install -y --setopt=install_weak_deps=False \
@@ -12,4 +12,5 @@ dnf5 install -y --setopt=install_weak_deps=False \
     sound-theme-freedesktop \
     google-noto-sans-fonts google-noto-color-emoji-fonts \
     rsms-inter-fonts jetbrains-mono-fonts \
-    xdg-utils wl-clipboard fastfetch
+    fuse fuse-libs fuse3 fuse3-libs flatpak \
+    just xdg-utils wl-clipboard fastfetch

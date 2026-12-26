@@ -1,6 +1,6 @@
-// Alyss default Niri configuration.
-// System defaults live here. Copy this file to ~/.config/niri/config.kdl to customize.
-// Documentation: https://niri-wm.github.io/niri/Configuration:-Introduction
+// Default Niri configuration for Alyss.
+// System defaults are here. Copy this file to ~/.config/niri/config.kdl to make your own changes.
+// Docs: https://niri-wm.github.io/niri/Configuration:-Introduction
 
 // This config is in the KDL format: https://kdl.dev
 // "/-" comments out the following node.

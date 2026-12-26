@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Niri compositor, Wayland stack, portals and small defaults for a usable session.
+# Niri, its Wayland stack, portals and a few small tools for the session.
 set -euo pipefail
 
 # niri and xwayland-satellite come from the official Fedora repositories.

@@ -17,7 +17,7 @@ alias run-vm := run-vm-qcow2
 default:
     @just --list
 
-# Check Just Syntax
+# Check that the Just files have valid syntax.
 [group('Just')]
 check:
     #!/usr/bin/env bash
@@ -28,7 +28,7 @@ check:
     echo "Checking syntax: Justfile"
     just --unstable --fmt --check -f Justfile
 
-# Fix Just Syntax
+# Format the Just files.
 [group('Just')]
 fix:
     #!/usr/bin/env bash
@@ -39,7 +39,7 @@ fix:
     echo "Checking syntax: Justfile"
     just --unstable --fmt -f Justfile || { exit 1; }
 
-# Clean Repo
+# Remove build output and temporary files.
 [group('Utility')]
 clean:
     #!/usr/bin/env bash
@@ -51,13 +51,13 @@ clean:
     rm -f output.env
     rm -rf output/
 
-# Sudo Clean Repo
+# Clean the repository with root rights.
 [group('Utility')]
 [private]
 sudo-clean:
     just sudoif just clean
 
-# sudoif bash function
+# Run a command as root when the current user is not root.
 [group('Utility')]
 [private]
 sudoif command *args:
@@ -75,24 +75,9 @@ sudoif command *args:
     }
     sudoif {{ command }} {{ args }}
 
-# This Justfile recipe builds a container image using Podman.
-#
-# Arguments:
-#   $target_image - The tag you want to apply to the image (default: $image_name).
-#   $tag - The tag for the image (default: $default_tag).
-#
-# The script constructs the version string using the tag and the current date.
-# If the git working directory is clean, it also includes the short SHA of the current HEAD.
-#
-# just build $target_image $tag
-#
-# Example usage:
-#   just build myimage mytag
-#
-# This will build an image 'myimage:mytag'
-#
-
-# Build the image using the specified parameters
+# Build the container image with Podman.
+# The optional arguments are the image name and tag, for example:
+# just build myimage mytag
 build $target_image=image_name $tag=default_tag:
     #!/usr/bin/env bash
 
@@ -109,8 +94,8 @@ build $target_image=image_name $tag=default_tag:
         LABELS+=("--label" "org.opencontainers.image.version={{ default_tag }}.$(date +%Y%m%d)-${GIT_SHA}")
     fi
 
-    # Image metadata for https://artifacthub.io/ - This is optional but is highly recommended so we all can get a index of all the custom images
-    # The metadata by itself is not going to do anything, you choose if you want your image to be on ArtifactHub or not.
+    # Optional metadata for ArtifactHub. Remove these labels if you do not
+    # publish the image there.
     LABELS+=("--label" "io.artifacthub.package.deprecated=false")
     LABELS+=("--label" "io.artifacthub.package.keywords={{ image_keywords }}")
     LABELS+=("--label" "io.artifacthub.package.license=Apache-2.0")
@@ -121,25 +106,24 @@ build $target_image=image_name $tag=default_tag:
     LABELS+=("--label" "org.opencontainers.image.title={{ image_name }}")
     LABELS+=("--label" "org.opencontainers.image.vendor={{ repo_organization }}")
 
-    # This actually builds the image!
+    # Build the image with Podman.
     PODMAN_BUILD_ARGS=("${BUILD_ARGS[@]}" "${LABELS[@]}" --pull=newer --tag "${target_image}:${tag}" --file Containerfile)
 
     podman build "${PODMAN_BUILD_ARGS[@]}" .
 
-# Split the image for smaller updates (New)!
+# Split the image into smaller layers so updates are faster.
 rechunk $target_image=image_name $tag=default_tag:
     #!/usr/bin/env bash
 
     set -xeuo pipefail
 
-    # TODO: pin chunkah image to hash once mature enough
-    # You may run into space issues on github runners as we are making a
-    # complete copy of the image, which likely has no shared layers, unless your
-    # base image is also using chunkah
+    # TODO: pin the chunkah image to a digest when it is stable.
+    # Chunkah copies the whole image, so it needs free disk space. This can be a
+    # problem on GitHub runners when the base image does not use chunkah yet.
     CHUNKAH_CONFIG_FILE="$(mktemp)"
 
-    # You may omit the current directory here if you are confident that you
-    # won't run out of space on /tmp for your image
+    # Create the output folder in the current directory. You can use /tmp
+    # instead if you have enough free space there.
     CHUNKAH_OUTPUT_DIR="$(mktemp -d ./"${target_image}"_chunkah_XXXXXX)"
 
     trap 'rm -f "${CHUNKAH_CONFIG_FILE}"; rm -rf "${CHUNKAH_OUTPUT_DIR}"' EXIT
@@ -162,13 +146,13 @@ rechunk $target_image=image_name $tag=default_tag:
     CHUNKED_IMAGE="$(podman pull "oci:${CHUNKAH_OUTPUT_DIR}/chunked")"
     podman tag "${CHUNKED_IMAGE}" "${target_image}:${tag}"
 
-# Split the image for smaller updates (Classical)!
+# Split the image into smaller layers with the older rpm-ostree tool.
 ostree-rechunk $target_image=image_name $tag=default_tag:
     #!/usr/bin/env bash
 
     set -xeuo pipefail
 
-    # Use the already-built local image to avoid pulling from a remote registry
+    # Use the local image so no remote registry is needed.
     RPM_OSTREE_CHUNKER_IMAGE="localhost/${target_image}:${tag}"
 
     GRAPHROOT="$(podman info --format '{{ '{{.Store.GraphRoot}}' }}')"
@@ -186,7 +170,7 @@ ostree-rechunk $target_image=image_name $tag=default_tag:
       --rootfs /rpm-ostree \
       --output "containers-storage:[overlay@/run/host-container-storage+/run/rpm-ostree-storage]localhost/${target_image}:${tag}"
 
-# Generate Default Tag
+# Print the default tag.
 [group('Utility')]
 generate-default-tag $tag=default_tag:
     #!/usr/bin/env bash
@@ -194,7 +178,7 @@ generate-default-tag $tag=default_tag:
 
     echo "${tag}"
 
-# Generate Tags
+# Print all tags for this build.
 [group('Utility')]
 generate-build-tags $target_image=image_name $tag=default_tag:
     #!/usr/bin/env bash
@@ -215,25 +199,25 @@ generate-build-tags $target_image=image_name $tag=default_tag:
 
     echo "${BUILD_TAGS[@]}"
 
-# Tag Images
+# Tag the image with the new build tags.
 [group('Utility')]
 tag-images $target_image=image_name $tag=default_tag tags="":
     #!/usr/bin/env bash
     set -eoux pipefail
 
-    # Get Image, and untag
+    # Get the image ID and remove its current tags.
     IMAGE=$(podman inspect ${target_image}:${tag} | jq -r .[].Id)
     podman untag ${IMAGE}
 
-    # Tag Image
+    # Add the new tags.
     for tag in {{ tags }}; do
         podman tag $IMAGE "${target_image}:${tag}"
     done
 
-    # Show Images
+    # Show the local images.
     podman images
 
-# Image Name
+# Print the configured image name.
 [group('Utility')]
 [private]
 image_name $target_image=image_name:
@@ -242,34 +226,23 @@ image_name $target_image=image_name:
 
     echo "${image_name}"
 
-# Command: _rootful_load_image
-# Description: This script checks if the current user is root or running under sudo. If not, it attempts to resolve the image tag using podman inspect.
-#              If the image is found, it loads it into rootful podman. If the image is not found, it pulls it from the repository.
-#
-# Parameters:
-#   $target_image - The name of the target image to be loaded or pulled.
-#   $tag - The tag of the target image to be loaded or pulled. Default is 'default_tag'.
-#
-# Example usage:
+# Load the image into rootful Podman storage.
+# If the image is in the user's Podman storage, copy it with podman image scp.
+# If it is not available, pull it from the registry.
+# Arguments: image name and tag, for example:
 #   _rootful_load_image my_image latest
-#
-# Steps:
-# 1. Check if the script is already running as root or under sudo.
-# 2. Check if target image is in the non-root podman container storage)
-# 3. If the image is found, load it into rootful podman using podman scp.
-# 4. If the image is not found, pull it from the remote repository into reootful podman.
 
 _rootful_load_image $target_image=image_name $tag=default_tag:
     #!/usr/bin/env bash
     set -eoux pipefail
 
-    # Check if already running as root or under sudo
+    # Stop here if the user is already root or using sudo.
     if [[ -n "${SUDO_USER:-}" || "${UID}" -eq "0" ]]; then
         echo "Already root or running under sudo, no need to load image from user podman."
         exit 0
     fi
 
-    # Try to resolve the image tag using podman inspect
+    # Find the image ID with podman inspect.
     set +e
     resolved_tag=$(podman inspect -t image "${target_image}:${tag}" | jq -r '.[].RepoTags.[0]')
     return_code=$?
@@ -278,27 +251,21 @@ _rootful_load_image $target_image=image_name $tag=default_tag:
     USER_IMG_ID=$(podman images --filter reference="${target_image}:${tag}" --format "'{{ '{{.ID}}' }}'")
 
     if [[ $return_code -eq 0 ]]; then
-        # If the image is found, load it into rootful podman
+        # If the image is in user storage, copy it to rootful storage.
         ID=$(just sudoif podman images --filter reference="${target_image}:${tag}" --format "'{{ '{{.ID}}' }}'")
         if [[ "$ID" != "$USER_IMG_ID" ]]; then
-            # If the image ID is not found or different from user, copy the image from user podman to root podman
+            # Copy the image only when the user image has a different ID.
             COPYTMP=$(mktemp -p "${PWD}" -d -t _build_podman_scp.XXXXXXXXXX)
             just sudoif TMPDIR=${COPYTMP} podman image scp ${UID}@localhost::"${target_image}:${tag}" root@localhost::"${target_image}:${tag}"
             rm -rf "${COPYTMP}"
         fi
     else
-        # If the image is not found, pull it from the repository
+        # If the image is missing, pull it from the registry.
         just sudoif podman pull "${target_image}:${tag}"
     fi
 
-# Build a bootc bootable image using Bootc Image Builder (BIB)
-# Converts a container image to a bootable image
-# Parameters:
-#   target_image: The name of the image to build (ex. localhost/fedora)
-#   tag: The tag of the image to build (ex. latest)
-#   type: The type of image to build (ex. qcow2, raw, iso)
-#   config: The configuration file to use for the build (default: disk/disk.toml)
-
+# Build a disk image from an existing container image with Bootc Image Builder (BIB).
+# Arguments: image name, tag, type (qcow2, raw or iso) and config file.
 # Example: just _rebuild-bib localhost/fedora latest qcow2 disk/disk.toml
 _build-bib $target_image $tag $type $config: (_rootful_load_image target_image tag)
     #!/usr/bin/env bash
@@ -329,13 +296,8 @@ _build-bib $target_image $tag $type $config: (_rootful_load_image target_image t
     sudo rmdir $BUILDTMP
     sudo chown -R $USER:$USER output/
 
-# Podman builds the image from the Containerfile and creates a bootable image
-# Parameters:
-#   target_image: The name of the image to build (ex. localhost/fedora)
-#   tag: The tag of the image to build (ex. latest)
-#   type: The type of image to build (ex. qcow2, raw, iso)
-#   config: The configuration file to use for the build (deafult: disk/disk.toml)
-
+# Build the container image with Podman, then build a disk image from it.
+# Arguments: image name, tag, type (qcow2, raw or iso) and config file.
 # Example: just _rebuild-bib localhost/fedora latest qcow2 disk/disk.toml
 _rebuild-bib $target_image $tag $type $config: (build target_image tag) && (_build-bib target_image tag type config)
 
@@ -363,23 +325,23 @@ rebuild-raw $target_image=("localhost/" + image_name) $tag=default_tag: && (_reb
 [group('Build Virtal Machine Image')]
 rebuild-iso $target_image=("localhost/" + image_name) $tag=default_tag: && (_rebuild-bib target_image tag "iso" "disk/iso.toml")
 
-# Run a virtual machine with the specified image type and configuration
+# Run a disk image in a virtual machine.
 _run-vm $target_image $tag $type $config:
     #!/usr/bin/env bash
     set -eoux pipefail
 
-    # Determine the image file based on the type
+    # Pick the disk file from the image type.
     image_file="output/${type}/disk.${type}"
     if [[ $type == iso ]]; then
         image_file="output/bootiso/install.iso"
     fi
 
-    # Build the image if it does not exist
+    # Build the disk image first if it is missing.
     if [[ ! -f "${image_file}" ]]; then
         just "build-${type}" "$target_image" "$tag"
     fi
 
-    # Determine an available port to use
+    # Find a free port for the web console.
     port=8006
     while grep -q :${port} <<< $(ss -tunalp); do
         port=$(( port + 1 ))
@@ -387,7 +349,7 @@ _run-vm $target_image $tag $type $config:
     echo "Using Port: ${port}"
     echo "Connect to http://localhost:${port}"
 
-    # Set up the arguments for running the VM
+    # Prepare the QEMU arguments.
     run_args=()
     run_args+=(--rm --privileged)
     run_args+=(--pull=newer)
@@ -401,7 +363,7 @@ _run-vm $target_image $tag $type $config:
     run_args+=(--volume "${PWD}/${image_file}":"/boot.${type}")
     run_args+=(docker.io/qemux/qemu)
 
-    # Run the VM and open the browser to connect
+    # Start the VM and open the web console in the browser.
     (sleep 30 && xdg-open http://localhost:"$port") &
     podman run "${run_args[@]}"
 
@@ -417,7 +379,7 @@ run-vm-raw $target_image=("localhost/" + image_name) $tag=default_tag: && (_run-
 [group('Run Virtal Machine')]
 run-vm-iso $target_image=("localhost/" + image_name) $tag=default_tag: && (_run-vm target_image tag "iso" "disk/iso.toml")
 
-# Run a virtual machine using systemd-vmspawn
+# Run a disk image with systemd-vmspawn.
 [group('Run Virtal Machine')]
 spawn-vm rebuild="0" type="qcow2" ram="6G":
     #!/usr/bin/env bash
@@ -435,26 +397,26 @@ spawn-vm rebuild="0" type="qcow2" ram="6G":
       --vsock=false --pass-ssh-key=false \
       -i ./output/**/*.{{ type }}
 
-# Runs shell check on all Bash scripts
+# Run ShellCheck on all Bash scripts.
 lint:
     #!/usr/bin/env bash
     set -eoux pipefail
-    # Check if shellcheck is installed
+    # Check that ShellCheck is installed.
     if ! command -v shellcheck &> /dev/null; then
         echo "shellcheck could not be found. Please install it."
         exit 1
     fi
-    # Run shellcheck on all Bash scripts
+    # Run ShellCheck on all Bash scripts.
     find . -iname "*.sh" -type f -exec shellcheck "{}" ';'
 
-# Runs shfmt on all Bash scripts
+# Format all Bash scripts with shfmt.
 format:
     #!/usr/bin/env bash
     set -eoux pipefail
-    # Check if shfmt is installed
+    # Check that shfmt is installed.
     if ! command -v shfmt &> /dev/null; then
         echo "shfmt could not be found. Please install it."
         exit 1
     fi
-    # Run shfmt on all Bash scripts
+    # Format all Bash scripts.
     find . -iname "*.sh" -type f -exec shfmt --write "{}" ';'

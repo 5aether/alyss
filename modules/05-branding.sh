@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Alyss branding. The version is read from the Fedora base image, so changing
-# the FROM tag (for example 45 -> 46) updates every branded file automatically.
+# Set up Alyss branding. The version is read from the Fedora base image, so a
+# new FROM tag (for example 45 -> 46) updates every branded file.
 set -euo pipefail
 
-# Read the version and lifecycle data from the unmodified Fedora os-release.
+# Read the version and lifecycle data from the original Fedora os-release.
 # shellcheck source=/dev/null
 . /usr/lib/os-release
 ALYSS_VERSION="${VERSION_ID:?Fedora base os-release has no VERSION_ID}"
@@ -38,7 +38,7 @@ fi
 install -m 0644 "${tmp}" /usr/lib/os-release
 rm -f "${tmp}"
 
-# sys-release files (used by installers, bootupd and console tools).
+# Release files used by installers, bootupd and console tools.
 printf 'Alyss release %s\n' "${ALYSS_VERSION}" > /usr/lib/fedora-release
 printf 'Alyss release %s\n' "${ALYSS_VERSION}" > /usr/lib/alyss-release
 ln -sfn ../usr/lib/alyss-release /etc/alyss-release

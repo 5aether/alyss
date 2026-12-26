@@ -1,0 +1,6 @@
+import "just/10-eac.just"
+
+# Show the list of commands.
+[private]
+_default:
+    @just --list --unsorted

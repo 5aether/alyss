@@ -1,0 +1,5 @@
+# Bazaar is the only app store in Alyss.
+# Keep this file. If you remove it, `flatpak preinstall` will uninstall Bazaar.
+[Flatpak Preinstall io.github.kolunmi.Bazaar]
+Branch=stable
+IsRuntime=false

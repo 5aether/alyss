@@ -1,29 +1,55 @@
 #!/usr/bin/env bash
-# System files, login manager, services and per-user defaults.
+# System files, login manager, services and default user settings.
 set -euo pipefail
 
-# greetd is the login manager; cage is the kiosk compositor for Mandara Login.
+# greetd is the login manager and cage runs Mandara Login in kiosk mode.
 dnf5 install -y --setopt=install_weak_deps=False greetd cage
 
-# Install declarative configuration and overrides from files/.
+# Bazaar (a Flatpak app) is the only app store. Remove other app store programs
+# in case the base image or a dependency installs one.
+mapfile -t other_stores < <(
+    rpm -qa --qf '%{NAME}\n' |
+        grep -E '^(gnome-software|gnome-packagekit|plasma-discover(-.*)?|dnfdragora|apper|pamac)$' |
+        sort -u || true
+)
+if (( ${#other_stores[@]} > 0 )); then
+    dnf5 remove -y --no-autoremove "${other_stores[@]}"
+fi
+mapfile -t remaining_stores < <(
+    rpm -qa --qf '%{NAME}\n' |
+        grep -E '^(gnome-software|gnome-packagekit|plasma-discover(-.*)?|dnfdragora|apper|pamac)$' ||
+        true
+)
+if (( ${#remaining_stores[@]} > 0 )); then
+    echo "ERROR: app stores other than Bazaar are installed: ${remaining_stores[*]}" >&2
+    exit 1
+fi
+
+# Copy configuration files and overrides from files/ into the image.
 cp -af /ctx/files/. /
 
-# Media folders read by Mandara Login.
+# Media folders used by Mandara Login.
 install -d -m 0755 \
     /usr/share/mandara/login/videos \
     /usr/share/mandara/login/backgrounds
 
-# Seed Mandara's default config and Niri drop-in for new users (from /etc/skel),
-# using Mandara's own setup tool so the generated files match the installed version.
+# Create Mandara's default config and Niri drop-in for new users in /etc/skel.
+# Mandara's own setup tool writes them, so they match the installed version.
 HOME=/etc/skel \
 XDG_CONFIG_HOME=/etc/skel/.config \
 XDG_DATA_HOME=/etc/skel/.local/share \
     mandara setup --compositor niri --autostart
 
-# Remove setup artifacts that are not user defaults.
+# Remove setup files that new users should not get.
 rm -rf /etc/skel/.cache /etc/skel/.local/state \
     /etc/skel/.local/share/mandara/doctor-backups
 
-# greetd starts Mandara Login; Niri is offered as the session.
+# greetd starts Mandara Login. Niri is the Wayland session.
 systemctl enable greetd.service
 systemctl set-default graphical.target
+
+# Install Bazaar from Flathub on first boot. Fedora's Flatpak remote is not
+# used. Flathub is set up by /usr/share/flatpak/remotes.d/flathub.flatpakrepo.
+systemctl enable flatpak-preinstall.service
+systemctl disable flatpak-add-fedora-repos.service
+systemctl mask flatpak-add-fedora-repos.service

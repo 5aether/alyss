@@ -21,7 +21,8 @@ Why this base:
 What is already included in the base:
 
 - systemd, bootc, dnf5, rpm-ostree tooling, NetworkManager, polkit, sudo,
-  a kernel and the Fedora base userspace (about 680 packages).
+  a Fedora kernel (replaced by the signed OGC kernel in Alyss) and the Fedora
+  base userspace (about 680 packages).
 - No display manager, compositor, desktop environment, PipeWire or portals.
 
 Trade-offs compared with other options:
@@ -31,8 +32,10 @@ Trade-offs compared with other options:
   rollback is handled by bootc as usual).
 - `rpm-ostree` and `dnf5` are available at build time; runtime package layering
   is not the intended way to customise the image.
-- Ubuntu/custom mainline kernels, uBlue codecs and uBlue `ujust` recipes are not
-  present. Add only what the image needs.
+- Ubuntu/custom mainline kernels and uBlue codecs are not present. The `ujust`
+  command is available for Alyss recipes; the full Universal Blue recipe set is
+  not included. Alyss adds the Universal Blue signed OGC kernel and NVIDIA
+  open driver, as described below; add only what the image needs.
 
 ## Repository layout
 
@@ -41,7 +44,8 @@ Containerfile                  Modular image build (one RUN layer per module)
 image.env                      Image name, description and build defaults
 modules/                       Build modules, each with one responsibility
   05-branding.sh               Alyss identity, version derived from the Fedora base
-  10-system.sh                 Audio, network, Bluetooth, power, keyring, fonts, fastfetch
+  10-system.sh                 Audio, network, Bluetooth, power, keyring, FUSE, Flatpak, fonts, fastfetch
+  15-ogc-kernel-nvidia.sh      Universal Blue signed OGC kernel and NVIDIA open driver
   20-niri.sh                   Niri, Wayland stack, portals, terminal and tools
   30-mandara.sh                Verified, version-pinned Mandara release RPM
   40-integrations.sh           System files, login manager, services, user defaults
@@ -53,6 +57,14 @@ files/                         Files copied into the image root (/)
   etc/mandara/greeter.toml     Mandara Login defaults
   etc/fastfetch/config.jsonc   fastfetch config with the Alyss logo
   etc/systemd/system/greetd.service.d/50-mandara-console.conf
+  usr/bin/ujust                Run the installed ujust recipes
+  usr/libexec/eac/check-anticheat.sh  Easy Anti-Cheat readiness checks
+  usr/lib/bootc/kargs.d/10-fortnite-eac.toml  Easy Anti-Cheat kernel arguments
+  usr/share/ublue-os/justfile  ujust recipe imports
+  usr/share/ublue-os/just/10-eac.just  ujust EAC recipes
+  usr/share/flatpak/remotes.d/flathub.flatpakrepo  Flathub system remote
+  usr/share/flatpak/preinstall.d/bazaar.preinstall  Bazaar preinstall list
+  usr/lib/systemd/system/flatpak-preinstall.service  First-boot Bazaar install
   usr/lib/tmpfiles.d/mandara.conf
   usr/share/alyss/fastfetch-logo.txt
 disk/                          bootc-image-builder disk and ISO configs
@@ -65,11 +77,18 @@ Justfile                       Local build, rechunk, VM/ISO and lint recipes
 Each `modules/NN-*.sh` script runs in its own `RUN` step in the Containerfile
 with a bind-mounted build context. A module only touches its own concern:
 
-- **10-system**: packages shared by every session.
+- **10-system**: packages shared by every session, including FUSE 2 and FUSE 3
+  (`fuse`, `fuse-libs`, `fuse3`, `fuse3-libs`) so AppImages run for all users,
+  `flatpak` for Flathub applications, and `just` for `ujust`.
+- **15-ogc-kernel-nvidia**: replaces the Fedora kernel with the signed OGC
+  kernel, installs the signed NVIDIA open driver and verifies both signatures.
+  It also installs the tools used by the Secure Boot and EAC checks (`mokutil`,
+  `sbsigntools`, `openssl`, `kmod` and `tpm2-tools`).
 - **20-niri**: the compositor and its Wayland/portal dependencies.
 - **30-mandara**: the Mandara Shell release. To update Mandara, change
   `MANDARA_VERSION` and the `MANDARA_SHA256` sums in this file only.
-- **40-integrations**: declarative files, login manager, services and the
+- **40-integrations**: declarative files, login manager, services (including
+  `flatpak-preinstall.service` for Bazaar), removal of other app stores and the
   per-user defaults generated with `mandara setup`.
 - **90-finalize**: removes package manager caches and logs.
 
@@ -82,6 +101,96 @@ build into modules makes changes rebuild fewer layers and keeps each package set
 easy to inspect; it does not make OCI layers separately updatable. Use
 `just rechunk` (chunkah) to split the published image into smaller layers for
 better resumability, as in the build workflow.
+
+## Flatpak, Flathub and Bazaar
+
+Alyss installs `flatpak` in `modules/10-system.sh`. Flathub is preconfigured as
+a system-wide remote by `/usr/share/flatpak/remotes.d/flathub.flatpakrepo`
+(from `https://dl.flathub.org/repo/flathub.flatpakrepo`). Flatpak adds the
+remote automatically on first use, so every user can install applications with:
+
+```bash
+flatpak install flathub <app-id>
+flatpak remotes --system
+```
+
+**Bazaar** (`io.github.kolunmi.Bazaar`) is the only app store. It is a Flatpak
+application, so it is not baked into the read-only image. On first boot,
+`flatpak-preinstall.service` runs `flatpak preinstall -y` after the network is
+online. The file `/usr/share/flatpak/preinstall.d/bazaar.preinstall` tells
+Flatpak to install Bazaar from Flathub for all users. Keep this file: removing
+it makes `flatpak preinstall` uninstall Bazaar. Fedora's Flatpak remote service
+(`flatpak-add-fedora-repos.service`) is disabled and masked, so Flathub is the
+only remote. Other app-store packages (`gnome-software`, `gnome-packagekit`,
+`plasma-discover`, `dnfdragora`, `apper`, `pamac`) are removed if present, and
+the build fails if any remain.
+
+The portals from `modules/20-niri.sh` (`xdg-desktop-portal`,
+`xdg-desktop-portal-gnome` and `xdg-desktop-portal-gtk`) provide file pickers,
+screen sharing and other desktop services for Flatpak applications. The
+minimal Fedora bootc base has no Flatpak packages and no Flathub remote.
+
+## OGC kernel, NVIDIA and Secure Boot
+
+Alyss uses the **OGC kernel** from the Open Gaming Collective and the
+**NVIDIA open driver**, both built and signed by **Universal Blue** with its
+kernel signing key (`4E:5C:68:47:4C:B1:33:FD:89:84:D9:59:97:62:CE:CE:91:00:C3:E6:CD:8A:97:09:AE:AA:BD:85:DD:9E:70:D1`).
+The OGC kernel is the only kernel in the image. `modules/15-ogc-kernel-nvidia.sh`
+removes the Fedora kernel and fails the build if any other kernel remains.
+
+Both the kernel and the NVIDIA driver come from one Universal Blue akmods
+image, `ghcr.io/ublue-os/akmods-nvidia-open:ogc-45`, so the signed NVIDIA
+module always matches the installed kernel. The public key and support files
+come from `ghcr.io/ublue-os/akmods:ogc-45` (`ublue-os-akmods-addons`). The
+build verifies the kernel signature with `sbverify` against Universal Blue's
+certificate, checks that every NVIDIA module is signed by `ublue kernel`, and
+checks that the kernel enables the BPF LSM. The build workflow verifies the
+cosign signature of both akmods images with Universal Blue's image key before
+it builds Alyss. No module is signed locally.
+
+These packages are published for **x86_64 only**, so the image build requires
+x86_64. NVIDIA Open supports GeForce RTX 20, 30, 40 and 50 series and GTX 16
+series (Turing and newer). Older cards are not supported.
+
+The image is published as `ghcr.io/<owner>/alyss-nvidia` for NVIDIA systems.
+The same image is also published as `ghcr.io/<owner>/alyss`. Both names point
+to the same signed image with the OGC kernel and all five NVIDIA modules signed
+with Universal Blue's Secure Boot key. The build fails if any module does not
+verify against `/etc/pki/akmods/certs/akmods-ublue.der`.
+
+Secure Boot uses the Fedora shim and GRUB from the base image and Universal
+Blue's key as a Machine Owner Key (MOK). The key is installed at
+`/etc/pki/akmods/certs/akmods-ublue.der`. All commands are `ujust` recipes. To
+use Secure Boot:
+
+1. Install Alyss with Secure Boot disabled in the firmware. An installed system
+   cannot boot the OGC kernel until the Universal Blue key is enrolled. To
+   switch an existing system with Secure Boot enabled, enroll the key first or
+   disable Secure Boot for the switch.
+2. On the installed system, run `ujust enroll-secure-boot-key`. This imports
+   Universal Blue's key. The enrollment password is `universalblue`.
+3. Reboot. In MOK Manager choose **Enroll MOK**, continue, confirm, and enter
+   `universalblue`.
+4. Enable Secure Boot in the firmware and boot Alyss.
+5. Run `ujust check-anticheat` to check all Easy Anti-Cheat Linux v2
+   requirements.
+
+`ujust check-anticheat` runs the full readiness check: Secure Boot, MOK keys
+(only well-known keys, and the Universal Blue key is enrolled), TPM 2.0,
+measured boot, OGC kernel (running and only kernel), kernel and NVIDIA module
+signatures, loaded module signatures, IOMMU with passthrough disabled, kernel
+lockdown in integrity mode, kexec disabled and the BPF LSM. If the EAC kernel
+arguments are missing, `ujust check-anticheat --set-kargs` sets them for the
+next boot. The check script is `/usr/libexec/eac/check-anticheat.sh`; the
+recipes are in `/usr/share/ublue-os/just/10-eac.just`.
+
+For Fortnite (Easy Anti-Cheat Linux v2), Alyss sets the four required kernel
+arguments in `/usr/lib/bootc/kargs.d/10-fortnite-eac.toml`:
+`lockdown=integrity`, `sysctl.kernel.kexec_load_disabled=1`,
+`iommu.passthrough=0` and `intel_iommu=on`. Secure Boot, TPM 2.0 and IOMMU
+must also be enabled in the firmware. Easy Anti-Cheat accepts only recognized
+MOKs, so do not enroll other keys (for example a key from another distribution)
+on the same computer.
 
 ## Branding and version
 
@@ -179,6 +288,10 @@ containers storage, see the Justfile and README instructions in the recipes):
 sudo bootc switch --transport containers-storage localhost/alyss:latest
 ```
 
-GitHub Actions builds and pushes `ghcr.io/<owner>/alyss` and (`build-disk.yml`)
-the qcow2/anaconda ISO images. Image signing uses the cosign key configured in
-the repository (`cosign.pub` and the `SIGNING_SECRET` repository secret).
+GitHub Actions builds and pushes `ghcr.io/<owner>/alyss` and
+`ghcr.io/<owner>/alyss-nvidia` (the same signed x86_64 image), and
+(`build-disk.yml`) the qcow2/anaconda ISO images. Both image names are signed
+with the repository's cosign key (`cosign.pub` and the `SIGNING_SECRET`
+repository secret). The NVIDIA kernel modules themselves are signed with
+Universal Blue's Secure Boot key, not a self-signed key; the build verifies all
+five modules against that key and stops if a signature does not match.

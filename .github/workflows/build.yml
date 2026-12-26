@@ -5,7 +5,7 @@ on:
     branches:
       - main
   schedule:
-    - cron: '05 10 * * *'  # 10:05am UTC everyday
+    - cron: '05 10 * * *'  # Every day at 10:05 UTC
   push:
     branches:
       - main
@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
 
 env:
-  IMAGE_REGISTRY: "ghcr.io/${{ github.repository_owner }}"  # do not edit
+  IMAGE_REGISTRY: "ghcr.io/${{ github.repository_owner }}"  # Do not change this.
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref || github.run_id }}-${{ inputs.brand_name}}-${{ inputs.stream_name }}
@@ -31,7 +31,7 @@ jobs:
       id-token: write
 
     steps:
-      # These stage versions are pinned by https://github.com/renovatebot/renovate
+      # Renovate keeps these action versions pinned and updated.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -62,11 +62,29 @@ jobs:
 
       - name: Prepare environment
         run: |
-          # Lowercase the image uri https://github.com/macbre/push-to-ghcr/issues/12
+          # Image names must be lowercase.
           echo "IMAGE_REGISTRY=${IMAGE_REGISTRY,,}" >> ${GITHUB_ENV}
           echo "IMAGE_NAME=${IMAGE_NAME,,}" >> ${GITHUB_ENV}
 
-      # This actually builds the container image
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          # Be careful with major version updates.
+          cosign-release: 'v3.1.5'
+
+      # Alyss must get the OGC kernel and NVIDIA packages from Universal Blue.
+      - name: Verify Universal Blue akmods images
+        run: |
+          set -euo pipefail
+          for image in \
+            ghcr.io/ublue-os/akmods-nvidia-open:ogc-45 \
+            ghcr.io/ublue-os/akmods:ogc-45; do
+            cosign verify \
+              --key https://raw.githubusercontent.com/ublue-os/main/main/cosign.pub \
+              "${image}"
+          done
+
+      # Build the container image.
       - name: Build Image
         id: build-image
         run: |
@@ -74,7 +92,8 @@ jobs:
             ${IMAGE_NAME} \
             ${DEFAULT_TAG}
 
-      # https://github.com/coreos/chunkah for more info
+      # Split the image into smaller layers with Chunkah so updates are faster.
+      # See https://github.com/coreos/chunkah for details.
       - name: Rechunk with Chunkah
         id: rechunk
         run: |
@@ -103,8 +122,8 @@ jobs:
             "${DEFAULT_TAG}" \
             "${ALIAS_TAGS}"
 
-      # These `if` statements are so that pull requests for your custom images do not make it publish any packages under your name without you knowing
-      # They also check if the runner is on the default branch so that things like the merge queue (if you enable it), are going to work
+      # Only push images from the default branch, and never from pull requests.
+      # This stops a pull request from publishing a package under this account.
       - name: Login to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
@@ -120,25 +139,23 @@ jobs:
           ALIAS_TAGS: ${{ steps.gen-build-tags.outputs.alias_tags }}
         run: |
           set -euox pipefail
-          for tag in ${ALIAS_TAGS}; do
-            podman push --digestfile=/tmp/digestfile ${IMAGE_NAME}:${tag} ${IMAGE_REGISTRY}/${IMAGE_NAME}:${tag}
+          # This image has Universal Blue's NVIDIA driver, so publish it
+          # under the alyss-nvidia name as well.
+          NVIDIA_IMAGE_NAME="${IMAGE_NAME}-nvidia"
+          for name in "${IMAGE_NAME}" "${NVIDIA_IMAGE_NAME}"; do
+            for tag in ${ALIAS_TAGS}; do
+              podman push --digestfile="/tmp/digestfile-${name}" ${IMAGE_NAME}:${tag} ${IMAGE_REGISTRY}/${name}:${tag}
+            done
           done
 
-          digest=$(< /tmp/digestfile)
+          digest=$(< "/tmp/digestfile-${IMAGE_NAME}")
+          nvidia_digest=$(< "/tmp/digestfile-${NVIDIA_IMAGE_NAME}")
 
           echo "digest=${digest}" >> $GITHUB_OUTPUT
+          echo "nvidia_digest=${nvidia_digest}" >> $GITHUB_OUTPUT
 
-      # This section is optional and only needs to be enabled if you plan on distributing
-      # your project for others to consume. You will need to create a public and private key
-      # using Cosign and save the private key as a repository secret in Github for this workflow
-      # to consume. For more details, review the image signing section of the README.
-      - name: Install Cosign
-        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-        with:
-          # be careful when upgrading major versions
-          cosign-release: 'v3.1.5'
-
+      # Sign the image with the repository cosign key. Store the private key
+      # as the SIGNING_SECRET repository secret. See the README for details.
       - name: Sign container image
         id: sign-image
         if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
@@ -146,9 +163,14 @@ jobs:
           COSIGN_EXPERIMENTAL: false
           COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
           DIGEST: ${{ steps.push-image.outputs.digest }}
+          NVIDIA_DIGEST: ${{ steps.push-image.outputs.nvidia_digest }}
         run: |
+          # Keep the old bundle format. It lets cosign 3.x work with these tools:
           # https://github.com/containers/container-libs/issues/388
           # https://github.com/coreos/rpm-ostree/issues/5509
-          # use old bundle format, so we can use newer cosign 3.X.X instead of 2.X.X
-          cosign sign -y --new-bundle-format=false --use-signing-config=false --key env://COSIGN_PRIVATE_KEY ${IMAGE_REGISTRY}/${IMAGE_NAME}@${DIGEST}
+          for ref in \
+            "${IMAGE_REGISTRY}/${IMAGE_NAME}@${DIGEST}" \
+            "${IMAGE_REGISTRY}/${IMAGE_NAME}-nvidia@${NVIDIA_DIGEST}"; do
+            cosign sign -y --new-bundle-format=false --use-signing-config=false --key env://COSIGN_PRIVATE_KEY "${ref}"
+          done
 
