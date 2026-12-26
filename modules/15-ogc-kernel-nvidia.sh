@@ -15,6 +15,10 @@ AKMODS_RPMS=/akmods-rpms
 UBLUE_ADDONS_RPMS=/akmods-addons
 UBLUE_CERT=/etc/pki/akmods/certs/akmods-ublue.der
 
+# shellcheck source=/dev/null
+. /usr/lib/os-release
+FEDORA_VERSION="${VERSION_ID:?os-release has no VERSION_ID}"
+
 # Check that a kernel module is signed with Universal Blue's MOK key.
 # The signature is added to the end of the module file as PKCS#7 CMS data.
 verify_ublue_module() {
@@ -122,6 +126,11 @@ fi
 
 # Install Universal Blue's public MOK key and support files.
 dnf5 install -y "${UBLUE_ADDONS_RPMS}"/ublue-os-akmods-addons-*.rpm
+
+# The NVIDIA install script enables the ublue-os/staging Copr repo by name.
+# The Copr plugin reads the system name from os-release, which is "alyss" here,
+# but Copr only has Fedora chroots. Enable the Fedora chroot first.
+dnf5 -y copr enable ublue-os/staging "fedora-${FEDORA_VERSION}-$(uname -m)"
 
 # Use Universal Blue's install script to install the NVIDIA open driver and
 # the signed modules that match the OGC kernel.
