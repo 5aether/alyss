@@ -6,10 +6,12 @@ set -euo pipefail
 # Skwir, RPM Fusion and the Universal Blue Copr are only needed while building
 # the image. Updates come from the image itself.
 find /etc/yum.repos.d -maxdepth 1 -type f \
-    \( -iname '*rpmfusion*' -o -iname '*skwir*' -o -iname '*ublue*' -o -iname '*copr*' \) \
+    \( -iname '*rpmfusion*' -o -iname '*skwir*' -o -iname '*ublue*' -o -iname '*copr*' \
+       -o -iname '*negativo*' -o -iname '*nvidia*' \) \
     -delete
 find /etc/pki/rpm-gpg -maxdepth 1 -type f \
-    \( -iname '*rpmfusion*' -o -iname '*skwir*' -o -iname '*ublue*' -o -iname '*copr*' \) \
+    \( -iname '*rpmfusion*' -o -iname '*skwir*' -o -iname '*ublue*' -o -iname '*copr*' \
+       -o -iname '*negativo*' -o -iname '*nvidia*' \) \
     -delete
 
 rm -rf /var/cache/dnf /var/cache/libdnf5 /var/lib/dnf /var/lib/dnf5

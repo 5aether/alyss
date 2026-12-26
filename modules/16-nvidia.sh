@@ -72,9 +72,22 @@ verify_ublue_module() {
 dnf5 -y copr enable ublue-os/staging "fedora-${FEDORA_VERSION}-$(uname -m)"
 
 # Use Universal Blue's install script to install the NVIDIA open driver and
-# the signed modules that match the OGC kernel.
+# the signed modules that match the OGC kernel. The script runs with pipefail
+# and checks repositories with `dnf5 repolist | grep -q`. When grep finds a
+# match it closes the pipe early, dnf5 gets SIGPIPE and the check fails. The
+# script then skips disabling RPM Fusion and tries to enable the staging Copr
+# with the os-release name (alyss), which does not exist in Copr. Run a copy
+# without pipefail so its repository checks work with RPM Fusion present.
+install_script=/tmp/nvidia-install.sh
+if ! grep -q '^set -ouex pipefail$' "${AKMODS_RPMS}/ublue-os/nvidia-install.sh"; then
+    echo "ERROR: nvidia-install.sh changed; check the pipefail fix in module 16" >&2
+    exit 1
+fi
+sed 's/^set -ouex pipefail$/set -ouex/' "${AKMODS_RPMS}/ublue-os/nvidia-install.sh" \
+    > "$install_script"
 AKMODNV_PATH="${AKMODS_RPMS}" IMAGE_NAME=alyss MULTILIB=1 \
-    "${AKMODS_RPMS}/ublue-os/nvidia-install.sh"
+    bash "$install_script"
+rm -f "$install_script"
 
 # Build the module index and the initramfs again with the NVIDIA modules.
 depmod -a "${KERNEL_VERSION}"
