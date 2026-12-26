@@ -10,6 +10,10 @@ FROM quay.io/fedora/fedora-bootc:45
 # Each module is one build layer with one responsibility.
 # Change a module and only it and the later layers are rebuilt.
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=tmpfs,dst=/tmp \
+    /ctx/modules/05-branding.sh
+
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=cache,dst=/var/cache \
     --mount=type=cache,dst=/var/log \
     --mount=type=tmpfs,dst=/tmp \

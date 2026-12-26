@@ -12,4 +12,4 @@ dnf5 install -y --setopt=install_weak_deps=False \
     sound-theme-freedesktop \
     google-noto-sans-fonts google-noto-color-emoji-fonts \
     rsms-inter-fonts jetbrains-mono-fonts \
-    xdg-utils wl-clipboard
+    xdg-utils wl-clipboard fastfetch
