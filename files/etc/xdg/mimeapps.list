@@ -1,0 +1,3 @@
+# Make Skwir the default handler for folders.
+[Default Applications]
+inode/directory=org.skwir.skwir.desktop

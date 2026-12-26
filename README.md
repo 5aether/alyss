@@ -47,6 +47,7 @@ modules/                       Build modules, each with one responsibility
   10-system.sh                 Audio, network, Bluetooth, power, keyring, FUSE, Flatpak, fonts, fastfetch
   15-ogc-kernel-nvidia.sh      Universal Blue signed OGC kernel and NVIDIA open driver
   20-niri.sh                   Niri, Wayland stack, portals, terminal and tools
+  25-skwir.sh                  Skwir file manager from its Fedora repository
   30-mandara.sh                Verified, version-pinned Mandara release RPM
   35-homebrew.sh               Homebrew dependencies and services from Universal Blue
   40-integrations.sh           System files, login manager, services, user defaults
@@ -56,6 +57,8 @@ files/                         Files copied into the image root (/)
   etc/skel/.config/niri/       Per-user Niri config that includes Mandara's drop-in
   etc/greetd/config.toml       greetd runs Mandara Login (in cage)
   etc/mandara/greeter.toml     Mandara Login defaults
+  etc/xdg-desktop-portal/niri-portals.conf  Portal priority for Niri and Skwir
+  etc/xdg/mimeapps.list        Skwir as the default folder handler
   etc/fastfetch/config.jsonc   fastfetch config with the Alyss logo
   etc/systemd/system/greetd.service.d/50-mandara-console.conf
   usr/bin/ujust                Run the installed ujust recipes
@@ -86,6 +89,8 @@ with a bind-mounted build context. A module only touches its own concern:
   It also installs the tools used by the Secure Boot and EAC checks (`mokutil`,
   `sbsigntools`, `openssl`, `kmod` and `tpm2-tools`).
 - **20-niri**: the compositor and its Wayland/portal dependencies.
+- **25-skwir**: installs Skwir from its Fedora repository, checks its files and
+  removes other file managers. Skwir is the only file manager.
 - **30-mandara**: the Mandara Shell release. To update Mandara, change
   `MANDARA_VERSION` and the `MANDARA_SHA256` sums in this file only.
 - **35-homebrew**: copies Homebrew from Universal Blue's `ublue-os/brew`
@@ -132,7 +137,35 @@ the build fails if any remain.
 The portals from `modules/20-niri.sh` (`xdg-desktop-portal`,
 `xdg-desktop-portal-gnome` and `xdg-desktop-portal-gtk`) provide file pickers,
 screen sharing and other desktop services for Flatpak applications. The
-minimal Fedora bootc base has no Flatpak packages and no Flathub remote.
+portal priority for Niri is set in `/etc/xdg-desktop-portal/niri-portals.conf`;
+see the Skwir section below. The minimal Fedora bootc base has no Flatpak
+packages and no Flathub remote.
+
+## Skwir and portals
+
+Skwir is installed from its Fedora repository as a binary RPM. The build runs
+`dnf install https://skwir.org/rpm/fedora/own/skwir-repository.rpm` and then
+`dnf install skwir`. The repository index and packages are GPG-checked. Skwir
+is the only file manager: `modules/25-skwir.sh` removes other file manager
+packages if they are present and fails the build if any remain.
+`/etc/xdg/mimeapps.list` makes Skwir the default handler for folders.
+
+Skwir ships `skwir.portal`, a FileChooser backend for open and save dialogs,
+including downloads. `/etc/xdg-desktop-portal/niri-portals.conf` sets the
+backend order for the Niri session:
+
+- `FileChooser`: `skwir`, then `gtk` as fallback.
+- `ScreenCast` and `Screenshot`: `gnome`. Niri has no portal backend of its
+  own; it provides the screen cast interface that the GNOME portal uses.
+- `Access` and `Notification`: `gtk`, because the GNOME portal does not work
+  for these on Niri.
+- Default fallback: `gnome`, then `gtk`.
+- `Secret`: `oo7-portal`, then `gnome-keyring`; Alyss installs `gnome-keyring`.
+
+Fedora 45 has no GTK4 portal package, so the GTK portal in Fedora
+(`xdg-desktop-portal-gtk`) is the fallback. Skwir's settings can still write a
+user portal config in `~/.config/xdg-desktop-portal/`, which takes priority
+over the system file.
 
 ## Homebrew
 
