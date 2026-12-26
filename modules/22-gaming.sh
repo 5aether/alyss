@@ -19,7 +19,7 @@ dnf5 install -y --setopt=install_weak_deps=False \
 dnf5 install -y \
     steam steam-devices gamemode gamemode.i686 gamescope mangohud mangohud.i686 \
     mesa-va-drivers-freeworld intel-media-driver ntsync-autoload \
-    amd-gpu-firmware intel-gpu-firmware amd-ucode-firmware intel-ucode-firmware
+    amd-gpu-firmware intel-gpu-firmware amd-ucode-firmware microcode_ctl
 
 for tool in steam gamemoded gamemoderun mangohud gamescope; do
     if ! command -v "${tool}" >/dev/null; then
