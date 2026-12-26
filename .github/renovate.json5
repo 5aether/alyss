@@ -11,11 +11,11 @@
       "automerge": true,
       "matchUpdateTypes": ["pin", "pinDigest"]
     },
-    // This prevents the default demo image used in ublue-os/image-template
+    // Keep the Fedora bootc tag (45) readable instead of pinning a digest
     // from being pinned as it serves no purpose there
     {
       "matchDatasources": ["docker"],
-      "matchPackageNames": ["ghcr.io/ublue-os/bazzite"],
+      "matchPackageNames": ["quay.io/fedora/fedora-bootc"],
       "pinDigests": false
     },
     {

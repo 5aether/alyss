@@ -1,0 +1,5 @@
+// Personal Niri configuration.
+// System defaults are in /etc/niri/config.kdl (updates with the image).
+// Mandara Shell's generated settings are included last so they take precedence.
+include optional=true "/etc/niri/config.kdl"
+include optional=true "~/.config/mandara/generated/niri.kdl"
