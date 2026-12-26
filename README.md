@@ -48,6 +48,7 @@ modules/                       Build modules, each with one responsibility
   15-ogc-kernel-nvidia.sh      Universal Blue signed OGC kernel and NVIDIA open driver
   20-niri.sh                   Niri, Wayland stack, portals, terminal and tools
   30-mandara.sh                Verified, version-pinned Mandara release RPM
+  35-homebrew.sh               Homebrew dependencies and services from Universal Blue
   40-integrations.sh           System files, login manager, services, user defaults
   90-finalize.sh               Package manager cleanup
 files/                         Files copied into the image root (/)
@@ -87,6 +88,9 @@ with a bind-mounted build context. A module only touches its own concern:
 - **20-niri**: the compositor and its Wayland/portal dependencies.
 - **30-mandara**: the Mandara Shell release. To update Mandara, change
   `MANDARA_VERSION` and the `MANDARA_SHA256` sums in this file only.
+- **35-homebrew**: copies Homebrew from Universal Blue's `ublue-os/brew`
+  image, installs the packages Homebrew needs and enables the setup service
+  and update timers.
 - **40-integrations**: declarative files, login manager, services (including
   `flatpak-preinstall.service` for Bazaar), removal of other app stores and the
   per-user defaults generated with `mandara setup`.
@@ -130,6 +134,21 @@ The portals from `modules/20-niri.sh` (`xdg-desktop-portal`,
 screen sharing and other desktop services for Flatpak applications. The
 minimal Fedora bootc base has no Flatpak packages and no Flathub remote.
 
+## Homebrew
+
+Alyss includes Homebrew from Universal Blue's `ghcr.io/ublue-os/brew:latest`
+image. The build copies its system files into the image, and the build
+workflow verifies the image signature with Universal Blue's cosign key.
+`modules/35-homebrew.sh` installs the packages Homebrew needs (`gcc`,
+`gcc-c++`, `make`, `patch`, `pkgconf-pkg-config`, `git`, `file`, `procps-ng`
+and `zstd`). `curl` is already in the base image.
+
+On first boot, `brew-setup.service` unpacks the bundled Homebrew tarball into
+`/home/linuxbrew/.linuxbrew` and gives it to user ID 1000. The login shell
+scripts add Homebrew to `PATH`, with system binaries kept first. The
+`brew-update.timer` and `brew-upgrade.timer` timers are enabled for automatic
+updates. Run `brew` as a normal user, not as root.
+
 ## OGC kernel, NVIDIA and Secure Boot
 
 Alyss uses the **OGC kernel** from the Open Gaming Collective and the
@@ -145,8 +164,8 @@ come from `ghcr.io/ublue-os/akmods:ogc-45` (`ublue-os-akmods-addons`). The
 build verifies the kernel signature with `sbverify` against Universal Blue's
 certificate, checks that every NVIDIA module is signed by `ublue kernel`, and
 checks that the kernel enables the BPF LSM. The build workflow verifies the
-cosign signature of both akmods images with Universal Blue's image key before
-it builds Alyss. No module is signed locally.
+cosign signature of both akmods images and the Homebrew image with Universal
+Blue's image key before it builds Alyss. No module is signed locally.
 
 These packages are published for **x86_64 only**, so the image build requires
 x86_64. NVIDIA Open supports GeForce RTX 20, 30, 40 and 50 series and GTX 16

@@ -8,6 +8,9 @@ COPY files /files
 FROM --platform=linux/amd64 ghcr.io/ublue-os/akmods-nvidia-open:ogc-45 AS akmods-ogc-nvidia
 FROM --platform=linux/amd64 ghcr.io/ublue-os/akmods:ogc-45 AS akmods-ogc-common
 
+# Universal Blue Homebrew files, setup service and update timers.
+FROM --platform=linux/amd64 ghcr.io/ublue-os/brew:latest AS brew
+
 # Minimal Fedora bootc base. Universal Blue retired its base-main image in
 # December 2026, so Alyss uses the official minimal image. See the README.
 FROM quay.io/fedora/fedora-bootc:45
@@ -44,6 +47,15 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=cache,dst=/var/log \
     --mount=type=tmpfs,dst=/tmp \
     /ctx/modules/30-mandara.sh
+
+# Homebrew files and services from Universal Blue.
+COPY --from=brew /system_files /
+
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache \
+    --mount=type=cache,dst=/var/log \
+    --mount=type=tmpfs,dst=/tmp \
+    /ctx/modules/35-homebrew.sh
 
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=cache,dst=/var/cache \

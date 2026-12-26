@@ -72,13 +72,14 @@ jobs:
           # Be careful with major version updates.
           cosign-release: 'v3.1.5'
 
-      # Alyss must get the OGC kernel and NVIDIA packages from Universal Blue.
-      - name: Verify Universal Blue akmods images
+      # Alyss must get the kernel, NVIDIA packages and Homebrew from Universal Blue.
+      - name: Verify Universal Blue images
         run: |
           set -euo pipefail
           for image in \
             ghcr.io/ublue-os/akmods-nvidia-open:ogc-45 \
-            ghcr.io/ublue-os/akmods:ogc-45; do
+            ghcr.io/ublue-os/akmods:ogc-45 \
+            ghcr.io/ublue-os/brew:latest; do
             cosign verify \
               --key https://raw.githubusercontent.com/ublue-os/main/main/cosign.pub \
               "${image}"
