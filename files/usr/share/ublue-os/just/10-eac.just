@@ -1,4 +1,4 @@
-# Check everything EAC needs for Fortnite (Easy Anti-Cheat Linux v2). Add --set-kargs to set missing kernel options.
+# Check everything EAC needs for Fortnite (Easy Anti-Cheat Linux v2). Add --set-kargs to set missing kernel options, or --unset-kargs to remove them.
 [group("gaming")]
 [positional-arguments]
 check-anticheat ACTION="":

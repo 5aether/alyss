@@ -233,8 +233,11 @@ measured boot, OGC kernel (running and only kernel), kernel and NVIDIA module
 signatures, loaded module signatures, IOMMU with passthrough disabled, kernel
 lockdown in integrity mode, kexec disabled and the BPF LSM. If the EAC kernel
 arguments are missing, `ujust check-anticheat --set-kargs` sets them for the
-next boot. The check script is `/usr/libexec/eac/check-anticheat.sh`; the
-recipes are in `/usr/share/ublue-os/just/10-eac.just`.
+next boot. `ujust check-anticheat --unset-kargs` removes them again, but keeps
+`intel_iommu=on` when VFIO passthrough is configured. Both commands show the
+`rpm-ostree kargs` command and ask for confirmation first. The check script is
+`/usr/libexec/eac/check-anticheat.sh`; the recipes are in
+`/usr/share/ublue-os/just/10-eac.just`.
 
 For Fortnite (Easy Anti-Cheat Linux v2), Alyss sets the four required kernel
 arguments in `/usr/lib/bootc/kargs.d/10-fortnite-eac.toml`:

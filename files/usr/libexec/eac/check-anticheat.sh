@@ -1,6 +1,6 @@
 #!/usr/bin/bash
 # Check if this system is ready for Easy Anti-Cheat Linux v2 (Fortnite).
-# Run it with: ujust check-anticheat [--set-kargs]
+# Run it with: ujust check-anticheat [--set-kargs | --unset-kargs]
 # The ujust recipe runs this script as root with pkexec.
 set -uo pipefail
 
@@ -126,10 +126,11 @@ echo "${bold}Easy Anti-Cheat Linux v2 readiness check${normal}"
 echo "Requirements: ${REQUIREMENTS_URL}"
 echo
 
-# --set-kargs runs all checks first, then changes the kernel options for the next boot.
+# --set-kargs and --unset-kargs run all checks first, then change the kernel
+# options for the next boot.
 ACTION=${1:-}
-if [[ -n $ACTION && $ACTION != --set-kargs ]]; then
-    echo "${red}${bold}Unknown option '${ACTION}'.${normal} Use --set-kargs, or no option to run the check." >&2
+if [[ -n $ACTION && $ACTION != --set-kargs && $ACTION != --unset-kargs ]]; then
+    echo "${red}${bold}Unknown option '${ACTION}'.${normal} Use --set-kargs, --unset-kargs, or no option to run the check." >&2
     exit 1
 fi
 EAC_KARGS=(lockdown=integrity iommu.passthrough=0 intel_iommu=on sysctl.kernel.kexec_load_disabled=1)
@@ -138,6 +139,7 @@ CONFLICTING_KARGS=(iommu=pt iommu.passthrough=1 amd_iommu=pt lockdown=confidenti
 # --set-kargs never removes them.
 IOMMU_OFF_KARGS=(iommu=off amd_iommu=off intel_iommu=off)
 KARGS_FIX=()
+KARGS_KEPT=()
 IOMMU_OFF=()
 REBOOT_PENDING=0
 
@@ -152,17 +154,22 @@ set_kargs_blocker() {
     fi
 }
 
-# Work out what --set-kargs would change and store the options in KARGS_FIX.
-# It changes the next boot's kernel options, so it reads them from rpm-ostree.
-# It fails if rpm-ostree cannot show them. It also sets IOMMU_OFF for options
-# that block --set-kargs, and REBOOT_PENDING.
+# Work out what --set-kargs or --unset-kargs ($1) would change and store the
+# options in KARGS_FIX. They change the next boot's kernel options, so this
+# reads them from rpm-ostree. It fails if rpm-ostree cannot show them. It also
+# sets IOMMU_OFF for options that block --set-kargs, KARGS_KEPT for options
+# --unset-kargs leaves for VFIO, and REBOOT_PENDING.
 plan_kargs() {
-    local next_kargs arg next_set now_set
+    local action=${1:-} next_kargs arg next_set now_set vfio=0
     KARGS_FIX=()
+    KARGS_KEPT=()
     IOMMU_OFF=()
     REBOOT_PENDING=0
     next_kargs=$(rpm-ostree kargs 2>/dev/null) || return 1
     read -ra NEXT <<<"$next_kargs"
+    for arg in "${NEXT[@]}"; do
+        [[ $arg == rd.driver.pre=vfio-pci || $arg == vfio_pci.ids=* ]] && vfio=1
+    done
     # If the next boot has a different value than this boot, a reboot is still pending.
     for arg in "${EAC_KARGS[@]}" "${CONFLICTING_KARGS[@]}" "${IOMMU_OFF_KARGS[@]}"; do
         next_set=0
@@ -171,6 +178,18 @@ plan_kargs() {
         has_karg "$arg" && now_set=1
         (( next_set == now_set )) || REBOOT_PENDING=1
     done
+    if [[ $action == --unset-kargs ]]; then
+        for arg in "${EAC_KARGS[@]}"; do
+            next_has "$arg" || continue
+            # VFIO passthrough needs the IOMMU on, so leave it for setups that use it.
+            if (( vfio )) && [[ $arg == intel_iommu=on ]]; then
+                KARGS_KEPT+=("$arg")
+            else
+                KARGS_FIX+=("--delete-if-present=${arg}")
+            fi
+        done
+        return 0
+    fi
     for arg in "${IOMMU_OFF_KARGS[@]}"; do
         next_has "$arg" && IOMMU_OFF+=("$arg")
     done
@@ -184,24 +203,35 @@ plan_kargs() {
 }
 
 kargs_action() {
-    local blocker reboot_note=""
+    local blocker prompt reboot_note=""
     echo
-    blocker=$(set_kargs_blocker)
-    [[ -z $blocker ]] || refuse "Can't set EAC's kernel arguments. ${blocker}"
-    plan_kargs || refuse "Couldn't read the kernel arguments from rpm-ostree. Nothing was changed."
-    if (( ${#IOMMU_OFF[@]} )); then
+    if [[ $ACTION == --set-kargs ]]; then
+        blocker=$(set_kargs_blocker)
+        [[ -z $blocker ]] || refuse "Can't set EAC's kernel arguments. ${blocker}"
+    fi
+    plan_kargs "$ACTION" || refuse "Couldn't read the kernel arguments from rpm-ostree. Nothing was changed."
+    if [[ $ACTION == --set-kargs ]] && (( ${#IOMMU_OFF[@]} )); then
         refuse "Can't set EAC's kernel arguments. The IOMMU is turned off with ${IOMMU_OFF[*]}, which is usually there because this hardware has trouble with it on. If you're sure it's safe, run 'rpm-ostree kargs$(printf ' --delete-if-present=%s' "${IOMMU_OFF[@]}")', reboot, then run this again."
     fi
     (( REBOOT_PENDING )) && reboot_note=" Reboot to apply the pending kernel arguments."
+    (( ${#KARGS_KEPT[@]} )) && echo "Keeping ${KARGS_KEPT[*]}, which VFIO passthrough needs."
     if (( ! ${#KARGS_FIX[@]} )); then
-        echo "EAC's kernel arguments are already set.${reboot_note}"
+        if [[ $ACTION == --set-kargs ]]; then
+            echo "EAC's kernel arguments are already set.${reboot_note}"
+        elif (( ${#KARGS_KEPT[@]} )); then
+            echo "None of EAC's other kernel arguments are set.${reboot_note}"
+        else
+            echo "None of EAC's kernel arguments are set.${reboot_note}"
+        fi
         exit 0
     fi
+    prompt="Set EAC's kernel arguments? [y/N] "
+    [[ $ACTION == --unset-kargs ]] && prompt="Remove EAC's kernel arguments? EAC Linux v2 games won't run without them. [y/N] "
     echo "This will run: rpm-ostree kargs ${KARGS_FIX[*]}"
     if [[ " ${KARGS_FIX[*]} " == *" --append-if-missing=lockdown=integrity "* ]]; then
         echo "Lockdown also turns off hibernation, and blocks tools that write to /dev/mem, /dev/port or CPU registers, like undervolting and some fan control tools."
     fi
-    printf '%s' "Set EAC's kernel arguments? [y/N] "
+    printf '%s' "$prompt"
     local reply=""
     read -r reply
     # When there is no terminal, print a newline after the prompt.
@@ -212,7 +242,9 @@ kargs_action() {
     fi
     rpm-ostree kargs "${KARGS_FIX[@]}" || refuse "rpm-ostree couldn't change the kernel arguments. Nothing was changed."
     echo "Done. Reboot to apply, then run 'ujust check-anticheat' to check."
-    echo "If it doesn't boot, hold Shift or press Esc as it starts to open the boot menu, pick the previous entry, then run 'rpm-ostree kargs$(printf ' --delete-if-present=%s' "${EAC_KARGS[@]}")' to undo the local changes."
+    if [[ $ACTION == --set-kargs ]]; then
+        echo "If it doesn't boot, hold Shift or press Esc as it starts to open the boot menu, pick the previous entry, then run 'ujust check-anticheat --unset-kargs'."
+    fi
     exit 0
 }
 
@@ -591,7 +623,7 @@ if [[ -n $ACTION ]]; then
     kargs_action
 fi
 # Show the --set-kargs hint when it can change something here.
-if [[ -z $(set_kargs_blocker) ]] && plan_kargs && (( ! ${#IOMMU_OFF[@]} )); then
+if [[ -z $(set_kargs_blocker) ]] && plan_kargs --set-kargs && (( ! ${#IOMMU_OFF[@]} )); then
     if (( ${#KARGS_FIX[@]} )); then
         echo
         echo "To set the kernel arguments EAC needs, run ${cyan}${bold}ujust check-anticheat --set-kargs${normal}"
