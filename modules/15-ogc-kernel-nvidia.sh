@@ -74,10 +74,37 @@ if (( ${#old_kernels[@]} > 0 )); then
 fi
 
 # Install only the OGC kernel packages. kernel-devel is not needed in the image.
+# The kernel post-install hook runs dracut, and dracut fails here because /tmp
+# is a separate mount. Skip the hooks during the install and build the
+# initramfs ourselves after the NVIDIA modules are installed.
+kernel_install_dir=/usr/lib/kernel/install.d
+backup_dir="$(mktemp -d)"
+shimmed_hooks=()
+for hook in 05-rpmostree.install 50-dracut.install; do
+    if [[ -e "${kernel_install_dir}/${hook}" ]]; then
+        mv "${kernel_install_dir}/${hook}" "${backup_dir}/${hook}"
+        printf '%s\n' '#!/bin/sh' 'exit 0' > "${kernel_install_dir}/${hook}"
+        chmod 0755 "${kernel_install_dir}/${hook}"
+        shimmed_hooks+=("${hook}")
+    fi
+done
+restore_kernel_hooks() {
+    local hook
+    for hook in "${shimmed_hooks[@]}"; do
+        mv -f "${backup_dir}/${hook}" "${kernel_install_dir}/${hook}"
+    done
+    rm -rf "${backup_dir}"
+}
+trap restore_kernel_hooks EXIT
+
+# Install the OGC kernel packages.
 dnf5 install -y --setopt=installonly_limit=0 \
     "${KERNEL_RPMS}"/kernel-core-*.rpm \
     "${KERNEL_RPMS}"/kernel-modules-*.rpm \
     "${KERNEL_RPMS}"/kernel-[0-9]*.rpm
+
+restore_kernel_hooks
+trap - EXIT
 
 # Make sure the OGC kernel is the only kernel in the image.
 mapfile -t kernels < <(rpm -q --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' kernel-core 2>/dev/null || true)
@@ -101,7 +128,8 @@ dnf5 install -y "${UBLUE_ADDONS_RPMS}"/ublue-os-akmods-addons-*.rpm
 AKMODNV_PATH="${AKMODS_RPMS}" IMAGE_NAME=alyss MULTILIB=1 \
     "${AKMODS_RPMS}/ublue-os/nvidia-install.sh"
 
-# Build the initramfs for the OGC kernel with the NVIDIA modules.
+# Build the module index and the initramfs for the OGC kernel with the NVIDIA modules.
+depmod -a "${KERNEL_VERSION}"
 export DRACUT_NO_XATTR=1
 dracut --no-hostonly --kver "${KERNEL_VERSION}" --reproducible --add ostree \
     --force "/usr/lib/modules/${KERNEL_VERSION}/initramfs.img"
