@@ -16,6 +16,14 @@ RUN dnf5 install -y --setopt=install_weak_deps=False gcc libusb1-devel && \
 FROM --platform=linux/amd64 ghcr.io/ublue-os/akmods-nvidia-open:ogc-45 AS akmods-ogc-nvidia
 FROM --platform=linux/amd64 ghcr.io/ublue-os/akmods:ogc-45 AS akmods-ogc-common
 
+# Marker package for gparted: Mandara Shell has its own polkit agent.
+FROM quay.io/fedora/fedora-bootc:45 AS polkit-provider
+COPY --from=ctx /src/polkit-agent.spec /tmp/polkit-agent.spec
+RUN dnf5 install -y --setopt=install_weak_deps=False rpm-build && \
+    mkdir -p /rpmbuild/BUILD /rpmbuild/RPMS /rpmbuild/SOURCES /rpmbuild/SPECS /rpmbuild/SRPMS && \
+    rpmbuild -bb --define "_topdir /rpmbuild" /tmp/polkit-agent.spec && \
+    cp /rpmbuild/RPMS/noarch/*.rpm /alyss-polkit-agent.rpm
+
 # Universal Blue Homebrew files and setup service.
 FROM --platform=linux/amd64 ghcr.io/ublue-os/brew:latest AS brew
 
@@ -73,6 +81,7 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=cache,dst=/var/cache \
     --mount=type=cache,dst=/var/log \
     --mount=type=tmpfs,dst=/tmp \
+    --mount=type=bind,from=polkit-provider,source=/alyss-polkit-agent.rpm,target=/tmp/alyss-polkit-agent.rpm \
     /ctx/modules/14-disk-tools.sh
 
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \

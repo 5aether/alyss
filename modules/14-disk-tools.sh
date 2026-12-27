@@ -2,11 +2,13 @@
 # Graphical disk management tools for every user.
 set -euo pipefail
 
-# Mandara Shell already provides the PolicyKit authentication agent, so only
-# the disk tools are installed here.
-dnf5 install -y --setopt=install_weak_deps=False gparted gnome-disk-utility
+# Mandara Shell provides the PolicyKit authentication agent. gparted requires
+# a package that provides PolicyKit-authentication-agent, so install the small
+# marker package from the build stage instead of a second agent.
+dnf5 install -y --setopt=install_weak_deps=False \
+    /tmp/alyss-polkit-agent.rpm gparted gnome-disk-utility
 
-for package in gparted gnome-disk-utility; do
+for package in alyss-polkit-agent gparted gnome-disk-utility; do
     if ! rpm -q "${package}" >/dev/null 2>&1; then
         echo "ERROR: missing package: ${package}" >&2
         exit 1
@@ -22,9 +24,9 @@ done
 # GNOME Disks is the only GNOME desktop package. Fail if GNOME Shell or GDM
 # was pulled in as a dependency.
 for package in gdm gnome-shell gnome-shell-common gnome-control-center \
-    gnome-session gnome-settings-daemon evolution-data-server; do
+    gnome-session gnome-settings-daemon evolution-data-server lxpolkit; do
     if rpm -q "${package}" >/dev/null 2>&1; then
-        echo "ERROR: unexpected GNOME package installed: ${package}" >&2
+        echo "ERROR: unexpected package installed: ${package}" >&2
         exit 1
     fi
 done
