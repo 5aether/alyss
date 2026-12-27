@@ -27,7 +27,7 @@ step "Custom Shaders Patch 0.3.1"
 install_csp
 
 step "Commands and menu entries"
-install_user_scripts
+install_user_scripts --content-manager-only
 
 step "Steam settings"
 status=0

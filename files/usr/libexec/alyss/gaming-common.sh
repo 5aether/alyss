@@ -183,7 +183,7 @@ install_launcher() {
 }
 
 install_user_scripts() {
-    if bash "$NO_HESI_DIR/install.sh"; then
+    if bash "$NO_HESI_DIR/install.sh" "$@"; then
         ok "Commands and menu entries are installed for this user"
     else
         fail "The command installer failed."
@@ -445,14 +445,31 @@ PY
 # Set the Proton version and the Steam start options for Assetto Corsa.
 # With keep_nohesi=1 the start options stay on nohesi-launcher when they
 # already use it.
+# Steam rewrites config.vdf when it exits, so the settings are written when
+# Steam is closed. If Steam is running, ask it to shut down and wait for it.
+close_steam() {
+    local tries=0
+    pgrep -u "$UID" -x steam >/dev/null 2>&1 || return 0
+    note "Steam is running. Closing Steam to apply the Steam settings."
+    timeout 15 steam -shutdown >/dev/null 2>&1 || true
+    sleep 1
+    while pgrep -u "$UID" -x steam >/dev/null 2>&1; do
+        if (( tries >= 60 )); then
+            warn "Steam is still running. Close Steam and run this command again to apply the Steam settings."
+            return 1
+        fi
+        tries=$((tries + 1))
+        sleep 1
+    done
+    ok "Steam is closed"
+    return 0
+}
+
 apply_steam_settings() {
     local launch=$1 keep_nohesi=${2:-0}
     local cfg="$STEAM/config/config.vdf" lc="" out rc=0
 
-    if pgrep -u "$UID" -x steam >/dev/null 2>&1; then
-        warn "Steam is running. Close Steam and run this command again to apply the Steam settings."
-        return 1
-    fi
+    close_steam || return 1
     lc=$(find "$STEAM/userdata" -mindepth 3 -maxdepth 3 -path '*/config/localconfig.vdf' \
         -printf '%T@ %p\n' 2>/dev/null | sort -nr | head -1 | cut -d' ' -f2- || true)
     if [[ -f $cfg ]]; then

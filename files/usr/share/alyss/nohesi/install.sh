@@ -2,6 +2,8 @@
 # Installs nohesi-linux for the current user.
 #
 #   ./install.sh              copy into ~/.local (or PREFIX)
+#   ./install.sh --content-manager-only
+#                             install only Content Manager, no No Hesi Launcher
 #   ./install.sh --link       link to this folder instead of copying (for development)
 #   ./install.sh --desktop    also put the shortcuts on the desktop
 #   ./install.sh --uninstall  remove what an install added
@@ -19,19 +21,25 @@ APPDIR=$PREFIX/share/applications
 ICONDIR=$PREFIX/share/icons/hicolor
 DESKDIR=$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")
 
-COMMANDS="nohesi-launcher ac-content-manager"
-FILES="$COMMANDS common.sh wv2shim.exe nohesi-repair nh_repair.py"
-
-link=0 desktop=0 uninstall=0
+link=0 desktop=0 uninstall=0 cm_only=0
 for arg; do
     case $arg in
         --link) link=1 ;;
         --desktop) desktop=1 ;;
         --uninstall) uninstall=1 ;;
+        --content-manager-only) cm_only=1 ;;
         -h|--help) sed -n '2,/^set /{/^#/s/^# \{0,1\}//p}' "$0"; exit 0 ;;
         *) echo "Unknown option: $arg (see --help)" >&2; exit 2 ;;
     esac
 done
+
+if [ $cm_only = 1 ]; then
+    COMMANDS="ac-content-manager"
+    FILES="$COMMANDS common.sh nohesi-repair nh_repair.py"
+else
+    COMMANDS="nohesi-launcher ac-content-manager"
+    FILES="$COMMANDS common.sh wv2shim.exe nohesi-repair nh_repair.py"
+fi
 
 if [ $uninstall = 1 ]; then
     for c in $COMMANDS; do
@@ -52,7 +60,7 @@ case $BINDIR in
     *[\"\`\$\\]*) echo "PREFIX must not contain \" \` \$ or \\: $PREFIX" >&2; exit 1 ;;
 esac
 
-if [ ! -f "$SRC/wv2shim.exe" ]; then
+if [ $cm_only = 0 ] && [ ! -f "$SRC/wv2shim.exe" ]; then
     echo "wv2shim.exe is missing. Build it with 'make' (needs mingw-w64-gcc)," >&2
     echo "or install from a release tarball, which includes it." >&2
     exit 1
@@ -81,7 +89,9 @@ mkdir -p "$BINDIR"
 for c in $COMMANDS; do
     ln -sfn "$target/$c" "$BINDIR/$c"
 done
-ln -sfn "$target/nohesi-repair" "$BINDIR/nohesi-repair"
+if [ $cm_only = 0 ]; then
+    ln -sfn "$target/nohesi-repair" "$BINDIR/nohesi-repair"
+fi
 
 # Custom Shaders Patch compiles its shaders with d3dcompiler_47.dll. Wine's
 # built-in compiler fails on some of them (clouds.fx, pp_gamma.fx and the Lua
@@ -123,18 +133,20 @@ esac
 if [ -f "$SRC/content-manager.png" ]; then
     install -Dm 644 "$SRC/content-manager.png" "$ICONDIR/256x256/apps/ac-content-manager.png"
 fi
-nohesi_icon=$(
-    # shellcheck source=/dev/null
-    . "$SRC/common.sh"
-    find_game 2>/dev/null
-    find "$PFX/drive_c/proton_shortcuts/icons" -path '*/apps/*_NoHesiLauncher.0.png' 2>/dev/null |
-        sort -V | tail -1   # the largest size
-) || true
-if [ -n "$nohesi_icon" ]; then
-    size=$(basename "$(dirname "$(dirname "$nohesi_icon")")")
-    install -Dm 644 "$nohesi_icon" "$ICONDIR/$size/apps/nohesi-launcher.png"
-else
-    echo "No Hesi Launcher icon not found in the prefix; run this again after installing the launcher." >&2
+if [ $cm_only = 0 ]; then
+    nohesi_icon=$(
+        # shellcheck source=/dev/null
+        . "$SRC/common.sh"
+        find_game 2>/dev/null
+        find "$PFX/drive_c/proton_shortcuts/icons" -path '*/apps/*_NoHesiLauncher.0.png' 2>/dev/null |
+            sort -V | tail -1   # the largest size
+    ) || true
+    if [ -n "$nohesi_icon" ]; then
+        size=$(basename "$(dirname "$(dirname "$nohesi_icon")")")
+        install -Dm 644 "$nohesi_icon" "$ICONDIR/$size/apps/nohesi-launcher.png"
+    else
+        echo "No Hesi Launcher icon not found in the prefix; run this again after installing the launcher." >&2
+    fi
 fi
 # Refresh the icon cache so new icons show up without logging out.
 if command -v gtk-update-icon-cache >/dev/null 2>&1 && [ -d "$ICONDIR" ]; then
@@ -161,7 +173,14 @@ if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$APPDIR" >/dev/null 2>&1 || true
 fi
 
-echo "Installed: $BINDIR/nohesi-launcher, $BINDIR/ac-content-manager, $BINDIR/nohesi-repair"
+installed=""
+for c in $COMMANDS; do
+    installed="${installed:+$installed, }$BINDIR/$c"
+done
+if [ $cm_only = 0 ]; then
+    installed="$installed, $BINDIR/nohesi-repair"
+fi
+echo "Installed: $installed"
 case ":$PATH:" in
     *":$BINDIR:"*) ;;
     *) echo "Note: $BINDIR is not in PATH. The menu entries work without it." ;;
