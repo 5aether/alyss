@@ -6,7 +6,9 @@ set -euo pipefail
 # Steam is native, not Flatpak: the No Hesi and Content Manager commands use
 # the Steam library and Proton. ntsync-autoload loads the NTSYNC module at
 # boot, which helps Wine and Proton sync.
-dnf5 install -y \
+# Do not install weak dependencies: Steam recommends the GNOME Shell appindicator
+# extension, which would pull GNOME Shell and GDM into the image.
+dnf5 install -y --setopt=install_weak_deps=False \
     steam steam-devices gamemode gamemode.i686 gamescope mangohud mangohud.i686 \
     ntsync-autoload \
     amd-gpu-firmware intel-gpu-firmware amd-ucode-firmware microcode_ctl
