@@ -1,0 +1,7 @@
+# Watch the documentation https://niri-wm.github.io/niri/, the following here are two example keybind
+
+binds {
+    # Mod+Left { focus-column-left; } # This is a niri keybind to focus the column left
+    # Mod+E { spawn "skwir"; } # This is command keybind to open the file manager
+    # Mod+N { spawn "mandara" "msg" "panel" "toggle" "notifications"; }
+}
