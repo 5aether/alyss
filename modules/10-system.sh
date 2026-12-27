@@ -30,7 +30,7 @@ dnf5 install -y --setopt=install_weak_deps=False \
     google-noto-sans-fonts google-noto-color-emoji-fonts \
     rsms-inter-fonts jetbrains-mono-fonts \
     fuse fuse-libs fuse3 fuse3-libs flatpak \
-    python3 usbutils libusb1 \
+    python3 python3-gobject gdk-pixbuf2 libnotify usbutils libusb1 \
     just xdg-utils wl-clipboard fastfetch
 
 # The image must be able to mount local disks and SMB/NFS shares out of the
@@ -50,7 +50,7 @@ for package in "${required_packages[@]}"; do
     fi
 done
 
-required_commands=(lsblk blkid findmnt udisksctl nmcli nm-online smbclient smbd mount.cifs wpa_supplicant)
+required_commands=(lsblk blkid findmnt udisksctl nmcli nm-online smbclient smbd mount.cifs wpa_supplicant notify-send)
 for cmd in "${required_commands[@]}"; do
     if ! command -v "${cmd}" >/dev/null 2>&1; then
         echo "ERROR: missing command: ${cmd}" >&2

@@ -73,6 +73,22 @@ systemctl enable flatpak-preinstall.service
 systemctl disable flatpak-add-fedora-repos.service
 systemctl mask flatpak-add-fedora-repos.service
 
+# The Alyss Update tray runs for every user. It shows the tray icon and checks
+# GitHub for a new release, then notifies the user.
+for file in /usr/bin/alyss-update-tray /usr/lib/systemd/user/alyss-update-tray.service; do
+    if [[ ! -f "${file}" ]]; then
+        echo "ERROR: missing update tray file: ${file}" >&2
+        exit 1
+    fi
+done
+if [[ ! -x /usr/bin/alyss-update-tray ]]; then
+    echo "ERROR: update tray script is not executable" >&2
+    exit 1
+fi
+install -d -m 0755 /etc/systemd/user/default.target.wants
+ln -sfn /usr/lib/systemd/user/alyss-update-tray.service \
+    /etc/systemd/user/default.target.wants/alyss-update-tray.service
+
 # New images are built every day at 10:00 UTC. The user installs them with
 # alyss-update, so disable the automatic bootc updater.
 for unit in bootc-fetch-apply-updates.timer bootc-fetch-apply-updates.service; do
