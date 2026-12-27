@@ -52,8 +52,10 @@ systemctl set-default graphical.target
 # writes the device choice and the USB rule.
 systemctl enable handbrake.service
 
-# Install Bazaar from Flathub on first boot. Fedora's Flatpak remote is not
-# used. Flathub is set up by /usr/share/flatpak/remotes.d/flathub.flatpakrepo.
+# Install Bazaar from Flathub on first boot. The helper keeps retrying until
+# the network is online and respects a user who removes Bazaar later. Fedora's
+# Flatpak remote is not used. Flathub is set up by
+# /usr/share/flatpak/remotes.d/flathub.flatpakrepo.
 systemctl enable flatpak-preinstall.service
 systemctl disable flatpak-add-fedora-repos.service
 systemctl mask flatpak-add-fedora-repos.service

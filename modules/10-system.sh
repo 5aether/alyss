@@ -18,8 +18,13 @@ fi
 dnf5 install -y --setopt=install_weak_deps=False \
     glibc-langpack-en \
     pipewire pipewire-utils pipewire-pulseaudio wireplumber \
-    NetworkManager NetworkManager-openvpn bluez \
-    accountsservice geoclue2 udisks2 upower power-profiles-daemon i2c-tools \
+    NetworkManager NetworkManager-openvpn NetworkManager-wifi wpa_supplicant iw \
+    NetworkManager-wwan ModemManager NetworkManager-bluetooth bluez \
+    accountsservice geoclue2 udisks2 libblockdev-lvm libblockdev-btrfs \
+    e2fsprogs btrfs-progs xfsprogs dosfstools exfatprogs f2fs-tools \
+    ntfs-3g ntfs-3g-system-compression cryptsetup lvm2 mdadm \
+    samba samba-client cifs-utils nfs-utils \
+    upower power-profiles-daemon i2c-tools \
     gnome-keyring gnome-keyring-pam polkit \
     sound-theme-freedesktop \
     google-noto-sans-fonts google-noto-color-emoji-fonts \
@@ -27,3 +32,28 @@ dnf5 install -y --setopt=install_weak_deps=False \
     fuse fuse-libs fuse3 fuse3-libs flatpak \
     python3 usbutils libusb1 \
     just xdg-utils wl-clipboard fastfetch
+
+# The image must be able to mount local disks and SMB/NFS shares out of the
+# box. Fail the build if a package or key command is missing.
+required_packages=(
+    NetworkManager NetworkManager-wifi wpa_supplicant iw
+    NetworkManager-wwan ModemManager NetworkManager-bluetooth
+    udisks2 libblockdev-lvm libblockdev-btrfs
+    e2fsprogs btrfs-progs xfsprogs dosfstools exfatprogs f2fs-tools
+    ntfs-3g ntfs-3g-system-compression cryptsetup lvm2 mdadm
+    samba samba-client cifs-utils nfs-utils
+)
+for package in "${required_packages[@]}"; do
+    if ! rpm -q "${package}" >/dev/null 2>&1; then
+        echo "ERROR: missing package: ${package}" >&2
+        exit 1
+    fi
+done
+
+required_commands=(lsblk blkid findmnt udisksctl nmcli nm-online smbclient smbd mount.cifs wpa_supplicant)
+for cmd in "${required_commands[@]}"; do
+    if ! command -v "${cmd}" >/dev/null 2>&1; then
+        echo "ERROR: missing command: ${cmd}" >&2
+        exit 1
+    fi
+done

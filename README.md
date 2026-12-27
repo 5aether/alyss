@@ -64,13 +64,13 @@ Containerfile                  Modular image build (one RUN layer per module)
 image.env                      Image name, description and build defaults
 modules/                       Build modules, each with one responsibility
   05-branding.sh               Alyss identity and logo, version derived from the Fedora base
-  10-system.sh                 Base upgrade, audio, network, Bluetooth, power, keyring, FUSE, Flatpak, fonts, tools
+  10-system.sh                 Base upgrade, audio, network, drives, SMB/NFS, Bluetooth, power, keyring, FUSE, Flatpak, fonts, tools
   12-codecs.sh                 RPM Fusion, full ffmpeg, GStreamer plugins and all codecs
   15-ogc-kernel.sh             Universal Blue signed OGC kernel
   16-nvidia.sh                 Universal Blue signed NVIDIA open driver (NVIDIA image only)
   20-niri.sh                   Niri, Wayland stack, portals, kitty and tools
   22-gaming.sh                 Steam, GameMode, MangoHud, Gamescope, GPU firmware, microcode
-  25-skwir.sh                  Skwir file manager from its Fedora repository
+  25-skwir.sh                  Skwir file manager and its drive/network backends from its Fedora repository
   30-mandara.sh                Latest Mandara release RPM, checked and verified at build time
   35-homebrew.sh               Homebrew dependencies and setup service from Universal Blue
   40-integrations.sh           System files, login manager, services, user defaults
@@ -103,7 +103,8 @@ files/                         Files copied into the image root (/)
   usr/share/alyss/nohesi/      No Hesi and Content Manager runtime files
   usr/share/flatpak/remotes.d/flathub.flatpakrepo  Flathub system remote
   usr/share/flatpak/preinstall.d/bazaar.preinstall  Bazaar preinstall list
-  usr/lib/systemd/system/flatpak-preinstall.service  First-boot Bazaar install
+  usr/libexec/alyss/flatpak-preinstall  First-boot Bazaar install helper with online retry
+  usr/lib/systemd/system/flatpak-preinstall.service  First-boot Bazaar install service
   usr/lib/tmpfiles.d/mandara.conf
   usr/share/alyss/fastfetch-logo.txt
 disk/disk.toml                 bootc-image-builder disk image config
@@ -119,10 +120,17 @@ with a bind-mounted build context. A module only touches its own concern:
 
 - **10-system**: upgrades all packages from the Fedora repositories
   (`dnf5 upgrade -y --refresh`), then installs packages shared by every session,
-  including FUSE 2 and FUSE 3 (`fuse`, `fuse-libs`, `fuse3`, `fuse3-libs`) so
-  AppImages run for all users, `flatpak` for Flathub applications, Python for
-  the game setup scripts, `usbutils` and `libusb1` for the Handbrake bridge,
-  and `just` for `ujust`.
+  including Wi-Fi, WWAN and Bluetooth networking (`NetworkManager-wifi`,
+  `wpa_supplicant`, `iw`, `NetworkManager-wwan`, `ModemManager`,
+  `NetworkManager-bluetooth`), drive and filesystem tools (`udisks2`,
+  `libblockdev-lvm`, `libblockdev-btrfs`, `e2fsprogs`, `btrfs-progs`,
+  `xfsprogs`, `dosfstools`, `exfatprogs`, `f2fs-tools`, `ntfs-3g`,
+  `cryptsetup`, `lvm2`, `mdadm`), and SMB/NFS sharing (`samba`, `samba-client`,
+  `cifs-utils`, `nfs-utils`). It also installs FUSE 2 and FUSE 3 (`fuse`,
+  `fuse-libs`, `fuse3`, `fuse3-libs`) so AppImages run for all users, `flatpak`
+  for Flathub applications, Python for the game setup scripts, `usbutils` and
+  `libusb1` for the Handbrake bridge, and `just` for `ujust`. The build fails if
+  a drive or network package or command is missing.
 - **12-codecs**: installs RPM Fusion Free and Nonfree (and the Free tainted
   repository), replaces the restricted codec packages with the full RPM Fusion
   builds and installs all codecs. See the codecs section below.
@@ -137,8 +145,9 @@ with a bind-mounted build context. A module only touches its own concern:
 - **20-niri**: the compositor and its Wayland/portal dependencies.
 - **22-gaming**: native Steam, GameMode, MangoHud, Gamescope, GPU firmware and
   CPU microcode. It enables GameMode's user service.
-- **25-skwir**: installs Skwir from its Fedora repository, checks its files and
-  removes other file managers. Skwir is the only file manager.
+- **25-skwir**: installs Skwir from its Fedora repository with its GVfs and
+  remote backends, checks its files and helpers and removes other file managers.
+  Skwir is the only file manager.
 - **30-mandara**: checks GitHub for the latest Mandara release, verifies the
   RPM with the release's `SHA256SUMS` and installs it. No version is pinned.
 - **35-homebrew**: copies Homebrew from Universal Blue's `ublue-os/brew`
@@ -227,10 +236,15 @@ flatpak remotes --system
 
 **Bazaar** (`io.github.kolunmi.Bazaar`) is the only app store. It is a Flatpak
 application, so it is not baked into the read-only image. On first boot,
-`flatpak-preinstall.service` runs `flatpak preinstall -y` after the network is
-online. The file `/usr/share/flatpak/preinstall.d/bazaar.preinstall` tells
-Flatpak to install Bazaar from Flathub for all users. Keep this file: removing
-it makes `flatpak preinstall` uninstall Bazaar. Fedora's Flatpak remote service
+`flatpak-preinstall.service` runs `/usr/libexec/alyss/flatpak-preinstall`.
+The helper waits until Flathub is reachable, repairs the Flathub system remote
+if needed, and runs `flatpak preinstall -y` until Bazaar is installed. That
+includes an offline first boot: the service retries in the background and does
+not block boot. Flatpak records Bazaar's preinstalled state, so if the user
+later removes Bazaar, the helper does not install it again. The file
+`/usr/share/flatpak/preinstall.d/bazaar.preinstall` tells Flatpak to install
+Bazaar from Flathub for all users. Keep this file: removing it makes
+`flatpak preinstall` uninstall Bazaar. Fedora's Flatpak remote service
 (`flatpak-add-fedora-repos.service`) is disabled and masked, so Flathub is the
 only remote. Other app-store packages (`gnome-software`, `gnome-packagekit`,
 `plasma-discover`, `dnfdragora`, `apper`, `pamac`) are removed if present, and
@@ -247,10 +261,21 @@ packages and no Flathub remote.
 
 Skwir is installed from its Fedora repository as a binary RPM. The build runs
 `dnf install https://skwir.org/rpm/fedora/own/skwir-repository.rpm` and then
-`dnf install skwir`. The repository index and packages are GPG-checked. Skwir
-is the only file manager: `modules/25-skwir.sh` removes other file manager
-packages if they are present and fails the build if any remain.
-`/etc/xdg/mimeapps.list` makes Skwir the default handler for folders.
+`dnf install skwir` together with its drive and network packages. The
+repository index and packages are GPG-checked. Skwir is the only file manager:
+`modules/25-skwir.sh` removes other file manager packages if they are present
+and fails the build if any remain. `/etc/xdg/mimeapps.list` makes Skwir the
+default handler for folders.
+
+Skwir uses GVfs and the Samba/CIFS/NFS tools for network locations, phones,
+cameras and Apple devices. The image installs and checks these packages:
+`gvfs`, `gvfs-fuse`, `gvfs-smb`, `gvfs-nfs`, `gvfs-mtp`, `gvfs-gphoto2`,
+`gvfs-afc`, `fuse-sshfs`, `rsync`, `rclone`, `avahi`, `wsdd`, `samba`,
+`samba-client` and `cifs-utils`. Fedora 45 does not ship `gvfs-afp` or
+`gvfs-archive`, so those two backends are not available. Samba's server package
+is installed; `smb.service` is not enabled by default. Local mounts appear in
+Skwir's sidebar at `/`, `/home`, `/boot`, `/run/media`, `/media` and `/mnt`;
+mounts at other paths are not shown by Skwir 0.11.0.
 
 Skwir ships `skwir.portal`, a FileChooser backend for open and save dialogs,
 including downloads. `/etc/xdg-desktop-portal/niri-portals.conf` sets the

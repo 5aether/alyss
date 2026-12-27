@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Install Bazaar from Flathub on first boot and retry until the network is
+# online. Flatpak records a successfully preinstalled app in the system repo
+# config, so repeated runs never reinstall an app the user removed.
+set -uo pipefail
+
+APP="io.github.kolunmi.Bazaar"
+REPO_CONFIG="/var/lib/flatpak/repo/config"
+
+installed() {
+    flatpak info --system "${APP}" >/dev/null 2>&1
+}
+
+preinstalled_before() {
+    [[ -f "${REPO_CONFIG}" ]] &&
+        grep -qE '^xa\.preinstalled=.*io\.github\.kolunmi\.Bazaar' "${REPO_CONFIG}"
+}
+
+finished() {
+    installed || preinstalled_before
+}
+
+preinstall_requested() {
+    local dir file
+    for dir in /usr/share/flatpak/preinstall.d /etc/flatpak/preinstall.d; do
+        for file in "${dir}"/*.preinstall; do
+            [[ -e "${file}" ]] || continue
+            if grep -qsF '[Flatpak Preinstall io.github.kolunmi.Bazaar]' "${file}"; then
+                return 0
+            fi
+        done
+    done
+    return 1
+}
+
+# Do nothing if the OS no longer asks for Bazaar, or if it was already
+# preinstalled once. Flatpak keeps the marker after a user uninstalls Bazaar,
+# so this respects that choice.
+if ! preinstall_requested || finished; then
+    exit 0
+fi
+
+while true; do
+    if finished; then
+        exit 0
+    fi
+
+    if getent hosts dl.flathub.org >/dev/null 2>&1; then
+        if ! flatpak remotes --system --columns=name 2>/dev/null | grep -Fxq 'flathub'; then
+            flatpak remote-add --system --if-not-exists flathub \
+                /usr/share/flatpak/remotes.d/flathub.flatpakrepo || true
+        fi
+        flatpak preinstall -y || true
+        if finished; then
+            exit 0
+        fi
+        sleep 60
+    else
+        sleep 30
+    fi
+done

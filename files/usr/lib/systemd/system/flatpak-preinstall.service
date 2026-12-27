@@ -1,18 +1,17 @@
 [Unit]
 Description=Preinstall Flatpaks
 Documentation=man:flatpak-preinstall(1)
-After=network-online.target
-Wants=network-online.target
+After=NetworkManager.service
+Wants=NetworkManager.service
 ConditionPathExists=/usr/bin/flatpak
-StartLimitIntervalSec=600
-StartLimitBurst=3
+StartLimitIntervalSec=0
 
 [Service]
-Type=oneshot
-ExecStart=/usr/bin/flatpak preinstall -y
-RemainAfterExit=true
+Type=simple
+ExecStart=/usr/libexec/alyss/flatpak-preinstall
 Restart=on-failure
 RestartSec=30
+Nice=10
 
 [Install]
 WantedBy=multi-user.target

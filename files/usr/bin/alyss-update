@@ -3,12 +3,15 @@
 
 import argparse
 import os
+import re
 import select
 import shutil
+import signal
 import subprocess
 import sys
 import termios
 import tty
+import unicodedata
 
 USE_COLOR = sys.stdout.isatty() and os.environ.get("NO_COLOR") is None
 RESET = "\x1b[0m" if USE_COLOR else ""
@@ -21,6 +24,10 @@ RED = "\x1b[38;2;255;120;120m" if USE_COLOR else ""
 YELLOW = "\x1b[38;2;245;200;120m" if USE_COLOR else ""
 
 SUBTITLE = "Update all of your system in a second."
+ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+HELP_FULL = "↑/↓ move   space toggle   a all   enter update   q quit"
+HELP_COMPACT = "↑↓ move  space toggle  a all  enter update  q quit"
+HELP_TINY = "↑↓ space a enter q"
 
 
 def find_brew():
@@ -173,8 +180,104 @@ def apply_sources(sources, selected):
     return 0
 
 
-def read_key(fd):
+def char_width(ch):
+    if unicodedata.combining(ch) or ch in ("\u200b", "\u200c", "\u200d", "\ufe0e", "\ufe0f"):
+        return 0
+    if unicodedata.east_asian_width(ch) in ("W", "F"):
+        return 2
+    return 1
+
+
+def display_width(text):
+    width = 0
+    index = 0
+    while index < len(text):
+        match = ANSI_RE.match(text, index)
+        if match:
+            index = match.end()
+            continue
+        width += char_width(text[index])
+        index += 1
+    return width
+
+
+def fit(text, width):
+    if width <= 0:
+        return ""
+    if display_width(text) <= width:
+        return text
+    if width == 1:
+        return "…"
+    limit = width - 1
+    out = []
+    used = 0
+    for ch in text:
+        amount = char_width(ch)
+        if used + amount > limit:
+            break
+        out.append(ch)
+        used += amount
+    return "".join(out) + "…"
+
+
+def pad(text, width):
+    return text + " " * max(0, width - display_width(text))
+
+
+def clip_ansi(text, width):
+    if width <= 0:
+        return ""
+    if display_width(text) <= width:
+        return text
+    limit = max(0, width - 1)
+    out = []
+    used = 0
+    index = 0
+    while index < len(text):
+        match = ANSI_RE.match(text, index)
+        if match:
+            out.append(match.group(0))
+            index = match.end()
+            continue
+        ch = text[index]
+        amount = char_width(ch)
+        if used + amount > limit:
+            break
+        out.append(ch)
+        used += amount
+        index += 1
+    out.append("…")
+    if "\x1b" in text and RESET:
+        out.append(RESET)
+    return "".join(out)
+
+
+def terminal_size():
+    try:
+        size = os.get_terminal_size(sys.stdout.fileno())
+    except OSError:
+        size = shutil.get_terminal_size((80, 24))
+    return max(1, size.columns), max(1, size.lines)
+
+
+def drain_fd(fd):
+    while True:
+        try:
+            if not os.read(fd, 1024):
+                return
+        except BlockingIOError:
+            return
+
+
+def read_key(fd, wake_fd):
+    ready, _, _ = select.select([fd, wake_fd], [], [])
+    if wake_fd in ready:
+        drain_fd(wake_fd)
+        if fd not in ready:
+            return "resize"
     ch = os.read(fd, 1)
+    if not ch:
+        return "quit"
     if ch == b"\x1b":
         following = b""
         while True:
@@ -210,96 +313,231 @@ def read_key(fd):
         return "other"
 
 
-def fit(text, width):
-    if width <= 0:
-        return ""
-    if len(text) > width:
-        if width == 1:
-            return text[:1]
-        return text[: width - 1] + "…"
-    return text
+def source_style(source, selected):
+    if not source["available"]:
+        return f"{DIM}○{RESET}", DIM, DIM, source["status"], DIM
+    if source["key"] in selected:
+        return f"{GREEN}●{RESET}", BOLD, "", "selected", GREEN
+    return f"{DIM}○{RESET}", "", DIM, "skipped", DIM
 
 
-def pad(text, width):
-    return text + " " * max(0, width - len(text))
+def source_lines_wide(source, current, selected, width):
+    pointer = f"{PURPLE}❯{RESET}" if current else " "
+    box, name_code, desc_code, status_plain, status_code = source_style(source, selected)
+    prefix = f"  {pointer} {box}  "
+    name_width = 16
+    status_width = 14
+    desc_width = max(1, width - 7 - name_width - 2 - 2 - status_width)
+    name_plain = fit(source["name"], name_width)
+    name_text = name_plain + " " * (name_width - display_width(name_plain))
+    desc_plain = fit(source["desc"], desc_width)
+    desc_text = desc_plain + " " * (desc_width - display_width(desc_plain))
+    status_text = fit(status_plain, status_width)
+    line = (
+        f"{prefix}{name_code}{name_text}{RESET}  "
+        f"{desc_code}{desc_text}{RESET}  {status_code}{status_text}{RESET}"
+    )
+    return [line]
 
 
-def draw(sources, selected, current, message):
-    width = min(shutil.get_terminal_size((80, 24)).columns, 82)
-    inner = max(20, width - 4)
-    out = ["\x1b[2J\x1b[H"]
-    out.append("")
-    out.append(f"  {PURPLE}✦{RESET}  {BOLD}{ACCENT}Alyss Update{RESET}")
-    out.append(f"     {DIM}{fit(SUBTITLE, width - 6)}{RESET}")
-    out.append(f"  {DIM}{'─' * min(inner, 64)}{RESET}")
-    out.append("")
-    for index, source in enumerate(sources):
-        pointer = f"{PURPLE}❯{RESET}" if index == current else " "
-        if not source["available"]:
-            box = f"{DIM}○{RESET}"
-            name = f"{DIM}{source['name']}{RESET}"
-            desc = f"{DIM}{source['desc']}{RESET}"
-            status = f"{DIM}{source['status']}{RESET}"
-        elif source["key"] in selected:
-            box = f"{GREEN}●{RESET}"
-            name = f"{BOLD}{source['name']}{RESET}"
-            desc = f"{source['desc']}"
-            status = f"{GREEN}selected{RESET}"
-        else:
-            box = f"{DIM}○{RESET}"
-            name = f"{source['name']}"
-            desc = f"{DIM}{source['desc']}{RESET}"
-            status = f"{DIM}skipped{RESET}"
+def source_lines_stacked(source, current, selected, width):
+    pointer = f"{PURPLE}❯{RESET}" if current else " "
+    box, name_code, desc_code, status_plain, status_code = source_style(source, selected)
+    prefix = f"  {pointer} {box}  "
+    available = max(1, width - 7)
+    name_plain = source["name"]
+    if display_width(name_plain) + 2 + display_width(status_plain) <= available:
+        gap = available - display_width(name_plain) - display_width(status_plain)
+        line1 = (
+            f"{prefix}{name_code}{name_plain}{RESET}"
+            f"{' ' * gap}{status_code}{status_plain}{RESET}"
+        )
+        status_shown = True
+    else:
+        line1 = f"{prefix}{name_code}{fit(name_plain, available)}{RESET}"
+        status_shown = False
 
+    indent = " " * 7
+    desc_available = max(1, width - 7)
+    status_width = display_width(status_plain)
+    if not status_shown and status_plain and desc_available >= 6 + 2 + status_width:
+        desc_width = desc_available - status_width - 2
+        desc_plain = fit(source["desc"], desc_width)
+        desc_text = desc_plain + " " * (desc_width - display_width(desc_plain))
+        line2 = (
+            f"{indent}{desc_code}{desc_text}{RESET}  "
+            f"{status_code}{status_plain}{RESET}"
+        )
+    else:
+        line2 = f"{indent}{desc_code}{fit(source['desc'], desc_available)}{RESET}"
+    return [line1, line2]
+
+
+def source_lines_compact(source, current, selected, width):
+    pointer = f"{PURPLE}❯{RESET}" if current else " "
+    box, name_code, desc_code, _, _ = source_style(source, selected)
+    prefix = f"  {pointer} {box}  "
+    available = max(1, width - 7)
+    if width >= 52:
         name_width = 16
-        desc_width = max(10, inner - name_width - 20)
-        plain_name = fit(source["name"], name_width)
-        padded_name = plain_name + " " * max(0, name_width - len(plain_name))
-        if source["available"] and source["key"] in selected:
-            name = f"{BOLD}{padded_name}{RESET}"
-        elif source["available"]:
-            name = padded_name
+        name_plain = fit(source["name"], name_width)
+        name_text = name_plain + " " * (name_width - display_width(name_plain))
+        desc_width = max(1, width - 7 - name_width - 2)
+        desc_plain = fit(source["desc"], desc_width)
+        desc_text = desc_plain + " " * (desc_width - display_width(desc_plain))
+        line = f"{prefix}{name_code}{name_text}{RESET}  {desc_code}{desc_text}{RESET}"
+    elif width >= 30:
+        name_plain = fit(source["name"], min(14, available))
+        desc_room = available - display_width(name_plain) - 2
+        if desc_room >= 4:
+            desc_plain = fit(source["desc"], desc_room)
+            line = (
+                f"{prefix}{name_code}{name_plain}{RESET}  "
+                f"{desc_code}{desc_plain}{RESET}"
+            )
         else:
-            name = f"{DIM}{padded_name}{RESET}"
-        plain_desc = fit(source["desc"], desc_width)
-        desc_text = plain_desc + " " * max(0, desc_width - len(plain_desc))
-        if not source["available"]:
-            desc = f"{DIM}{desc_text}{RESET}"
-        elif source["key"] in selected:
-            desc = desc_text
+            line = f"{prefix}{name_code}{name_plain}{RESET}"
+    else:
+        line = f"{prefix}{name_code}{fit(source['name'], available)}{RESET}"
+    return [line]
+
+
+def help_lines(width, rows):
+    indent = "  "
+    if rows < 12 or width < 34:
+        return [f"{DIM}{indent}{fit(HELP_TINY, max(1, width - 2))}{RESET}"]
+    if width >= 60:
+        return [f"{DIM}{indent}{fit(HELP_FULL, width - 2)}{RESET}"]
+    words = HELP_COMPACT.split("  ")
+    wrapped = []
+    current = ""
+    for word in words:
+        candidate = word if not current else f"{current}  {word}"
+        if display_width(candidate) <= width - 2:
+            current = candidate
         else:
-            desc = f"{DIM}{desc_text}{RESET}"
-        out.append(f"  {pointer} {box}  {name}  {desc}  {status}")
-    out.append("")
-    out.append(f"  {DIM}{'─' * min(inner, 64)}{RESET}")
+            if current:
+                wrapped.append(current)
+            current = word
+    if current:
+        wrapped.append(current)
+    if len(wrapped) > 2:
+        return [f"{DIM}{indent}{fit(HELP_TINY, width - 2)}{RESET}"]
+    return [f"{DIM}{indent}{fit(line, width - 2)}{RESET}" for line in wrapped]
+
+
+def draw(sources, selected, current, message, scroll):
+    width, rows = terminal_size()
+    title = f"  {PURPLE}✦{RESET}  {BOLD}{ACCENT}Alyss Update{RESET}"
+    subtitle = f"     {DIM}{fit(SUBTITLE, max(1, width - 5))}{RESET}"
+    rule_width = max(0, min(width - 4, 64))
+    rule = f"  {DIM}{'─' * rule_width}{RESET}" if rule_width > 0 else ""
+    help_out = help_lines(width, rows)
+
+    if rows <= 2:
+        header = [title] if rows == 2 else []
+        tall = False
+        medium = False
+        footer_prefix = []
+        footer_suffix = []
+        summary_lines = 0
+        help_out = []
+    else:
+        tall = rows >= 18 and width >= 32
+        medium = 10 <= rows < 18
+        if tall:
+            header = ["", title]
+            if width >= 36:
+                header.append(subtitle)
+            header.extend([rule, ""])
+            footer_prefix = ["", rule]
+            footer_suffix = ["", *help_out]
+        elif medium:
+            header = [title] + ([rule] if rule and width >= 16 else [])
+            footer_prefix = []
+            footer_suffix = help_out
+        else:
+            header = [title]
+            footer_prefix = []
+            footer_suffix = help_out if rows >= 7 else []
+        summary_lines = 1
+
+    source_area = max(
+        0,
+        rows - len(header) - len(footer_prefix) - summary_lines - len(footer_suffix),
+    )
+
+    if width >= 68:
+        layout = "wide"
+    elif rows >= 10 and source_area >= 2:
+        layout = "stacked"
+    else:
+        layout = "compact"
+    slot_lines = 2 if layout == "stacked" else 1
+    visible = max(1, source_area // slot_lines)
+
+    total = len(sources)
+    if current < scroll:
+        scroll = current
+    if current >= scroll + visible:
+        scroll = current - visible + 1
+    scroll = min(max(0, scroll), max(0, total - visible))
+    shown = sources[scroll : scroll + visible]
+
+    source_out = []
+    for offset, source in enumerate(shown):
+        index = scroll + offset
+        row = source_lines_wide if layout == "wide" else (
+            source_lines_stacked if layout == "stacked" else source_lines_compact
+        )
+        source_out.extend(row(source, index == current, selected, width))
+
     count = len(selected)
     available_count = sum(1 for s in sources if s["available"])
-    summary = f"{count} of {available_count} available sources selected"
-    if message:
-        out.append(f"  {YELLOW}{fit(message, width - 4)}{RESET}")
+    summary_text = f"{count} of {available_count} available sources selected"
+    if len(shown) < total:
+        summary_text += f"  ·  {scroll + 1}–{scroll + len(shown)} of {total}"
+    if summary_lines:
+        if message:
+            summary_out = f"  {YELLOW}{fit(message, max(1, width - 2))}{RESET}"
+        else:
+            summary_out = f"  {DIM}{fit(summary_text, max(1, width - 2))}{RESET}"
     else:
-        out.append(f"  {DIM}{summary}{RESET}")
-    out.append("")
-    out.append(f"  {DIM}↑/↓ move   space toggle   a all   enter update   q quit{RESET}")
-    out.append("")
-    sys.stdout.write("\n".join(out))
+        summary_out = ""
+
+    lines = header + source_out + footer_prefix
+    if summary_lines:
+        lines.append(summary_out)
+    lines.extend(footer_suffix)
+    lines = [clip_ansi(line, width) for line in lines[:rows]]
+    sys.stdout.write("\x1b[2J\x1b[H" + "\r\n".join(lines))
     sys.stdout.flush()
+    return scroll
 
 
 def interactive(sources):
     selected = {s["key"] for s in sources if source_selected_default(s)}
     current = 0
     message = ""
+    scroll = 0
     fd = sys.stdin.fileno()
     old_attrs = termios.tcgetattr(fd)
+    wake_r, wake_w = os.pipe()
+    os.set_blocking(wake_r, False)
+    os.set_blocking(wake_w, False)
+    old_wakeup = signal.set_wakeup_fd(wake_w, warn_on_full_buffer=False)
+    old_winch = signal.getsignal(signal.SIGWINCH)
+    signal.signal(signal.SIGWINCH, lambda _signum, _frame: None)
     sys.stdout.write("\x1b[?1049h\x1b[?25l\x1b]2;Alyss Update\x07")
     sys.stdout.flush()
     try:
         tty.setraw(fd)
         while True:
-            draw(sources, selected, current, message)
+            scroll = draw(sources, selected, current, message, scroll)
             message = ""
-            key = read_key(fd)
+            key = read_key(fd, wake_r)
+            if key == "resize":
+                continue
             if key in ("quit", "escape", "q", "Q"):
                 return None
             if key in ("up", "k"):
@@ -327,6 +565,10 @@ def interactive(sources):
                 return selected
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
+        signal.signal(signal.SIGWINCH, old_winch)
+        signal.set_wakeup_fd(old_wakeup)
+        os.close(wake_r)
+        os.close(wake_w)
         sys.stdout.write("\x1b[?25h\x1b[?1049l")
         sys.stdout.flush()
 

@@ -2,9 +2,35 @@
 # Install Skwir from its Fedora repository and make it the only file manager.
 set -euo pipefail
 
-# Install Skwir's repository package, then install Skwir from that repository.
+# Install Skwir's repository package, then install Skwir from that repository
+# together with the GVfs backends and remote tools Skwir uses for drives,
+# SMB/NFS, phones, cameras, Apple devices, SSH and cloud remotes.
 dnf5 install -y https://skwir.org/rpm/fedora/own/skwir-repository.rpm
-dnf5 install -y skwir
+dnf5 install -y \
+    skwir \
+    gvfs gvfs-fuse gvfs-smb gvfs-nfs gvfs-mtp gvfs-gphoto2 gvfs-afc \
+    fuse-sshfs rsync rclone avahi wsdd
+
+# Fail the build if a Skwir drive or network dependency is missing. Fedora 45
+# does not ship gvfs-afp or gvfs-archive, so only available backends are used.
+required_packages=(
+    skwir gvfs gvfs-fuse gvfs-smb gvfs-nfs gvfs-mtp gvfs-gphoto2 gvfs-afc
+    fuse-sshfs rsync rclone avahi wsdd
+)
+for package in "${required_packages[@]}"; do
+    if ! rpm -q "${package}" >/dev/null 2>&1; then
+        echo "ERROR: missing package: ${package}" >&2
+        exit 1
+    fi
+done
+
+gvfs_files=$(rpm -ql gvfs gvfs-fuse gvfs-smb gvfs-nfs gvfs-mtp gvfs-gphoto2 gvfs-afc)
+for helper in gvfsd-fuse gvfsd-smb gvfsd-nfs gvfsd-mtp gvfsd-gphoto2 gvfsd-afc; do
+    if ! grep -q "/${helper}$" <<<"${gvfs_files}"; then
+        echo "ERROR: missing GVfs helper: ${helper}" >&2
+        exit 1
+    fi
+done
 
 for path in \
     /usr/bin/skwir \
