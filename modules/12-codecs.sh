@@ -68,7 +68,6 @@ dnf5 install -y --setopt=install_weak_deps=False \
     gstreamer1-plugins-bad-free-extras \
     gstreamer1-plugin-openh264 \
     gstreamer1-plugin-dav1d \
-    gstreamer1-vaapi \
     gstreamer1-svt-vp9 \
     libheif-freeworld \
     intel-media-driver \
@@ -89,7 +88,7 @@ fi
 for pkg in ffmpeg ffmpeg-libs gstreamer1-plugins-bad-freeworld \
     gstreamer1-plugins-ugly gstreamer1-plugins-bad-free-extras \
     gstreamer1-plugins-good-extras gstreamer1-plugin-openh264 \
-    gstreamer1-plugin-dav1d gstreamer1-vaapi gstreamer1-svt-vp9 fdk-aac \
+    gstreamer1-plugin-dav1d gstreamer1-svt-vp9 fdk-aac \
     libheif-freeworld mesa-va-drivers-freeworld mesa-vulkan-drivers-freeworld \
     intel-media-driver libdvdcss; do
     if ! rpm -q "${pkg}" >/dev/null 2>&1; then

@@ -191,8 +191,8 @@ Fusion builds and installs all codecs:
   `gstreamer1-plugins-good`, `gstreamer1-plugins-good-extras`,
   `gstreamer1-plugins-bad-free`, `gstreamer1-plugins-bad-free-extras`,
   `gstreamer1-plugin-openh264` (with the `openh264` library from Fedora's
-  OpenH264 repository), `gstreamer1-plugin-dav1d`, `gstreamer1-vaapi` and
-  `gstreamer1-svt-vp9`.
+  OpenH264 repository), `gstreamer1-plugin-dav1d` and `gstreamer1-svt-vp9`.
+  Fedora 45's `gstreamer1-plugins-bad-free` provides the VA-API plugin.
 - `fdk-aac` (replaces `fdk-aac-free`).
 - `libheif-freeworld` for HEVC, H.264 and H.265 images in HEIF and AVIF files.
 - `mesa-va-drivers-freeworld`, `mesa-vulkan-drivers-freeworld` and
