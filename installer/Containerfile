@@ -16,7 +16,7 @@ FROM quay.io/fedora/fedora-bootc:45
 # --build-arg so it always matches IMAGE_REGISTRY/IMAGE_NAME/DEFAULT_TAG.
 ARG PAYLOAD_IMAGE=ghcr.io/5aether/alyss:latest
 # Used both as the ISO volume label and in the GRUB entry below; keep them in sync.
-ARG ISO_LABEL=Alyss_Installer
+ARG ISO_LABEL=ALYSS_INSTALLER
 
 # Installer tools and boot media.
 # isomd5sum (implantisomd5) is listed explicitly because image-builder requires
