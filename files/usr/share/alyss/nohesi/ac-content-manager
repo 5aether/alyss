@@ -10,6 +10,7 @@ HERE=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 load_config
 find_game
 find_proton   # the same build as nohesi-launcher, so both share one wineserver
+ensure_z_drive || warn "could not set the Z: drive free space to the game drive"
 
 if [ -x "$HERE/nohesi-repair" ]; then
     "$HERE/nohesi-repair" --quick --quiet ||

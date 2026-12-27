@@ -9,6 +9,7 @@ HERE=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 load_config
 find_game
 find_proton
+ensure_z_drive || warn "could not set the Z: drive free space to the game drive"
 
 # Put back what can get lost between runs: the wintrust fix, Microsoft's
 # d3dcompiler_47.dll, and No Hesi UI files that CSP cached as all zeros.

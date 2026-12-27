@@ -38,6 +38,20 @@ latest_geproton_tag() {
     printf '%s\n' "$tag"
 }
 
+# Steam and Protontricks know a custom Proton by the internal name in its
+# compatibilitytool.vdf (for example GE-Proton11-20-x86_64), not by the
+# folder name (GE-Proton11-20).
+proton_compat_name() {
+    local name
+    name=$(awk -F'"' '/"compat_tools"/ { found = 1; next }
+        found && /^[[:space:]]*"[^"]+"/ { print $2; exit }' \
+        "$TOOL/compatibilitytool.vdf" 2>/dev/null || true)
+    if [[ -z $name ]]; then
+        name="${PROTON_TOOL}-x86_64"
+    fi
+    printf '%s\n' "$name"
+}
+
 use_proton() {
     TOOL="$STEAM/compatibilitytools.d/$PROTON_TOOL"
     PROTON="$TOOL/proton"
@@ -273,12 +287,8 @@ install_dotnet() {
     if [[ ! -x $protontricks || ! -x $winetricks ]]; then
         fail "protontricks is not installed. .NET Framework cannot be installed in the prefix."
     fi
-    # Protontricks reads the tool name from compatibilitytool.vdf. With it set,
-    # Protontricks uses this Proton and does not need Steam's appinfo cache.
-    proton_name=$(awk -F'"' '/"compat_tools"/ { found = 1; next }
-        found && /^[[:space:]]*"[^"]+"/ { print $2; exit }' \
-        "$TOOL/compatibilitytool.vdf" 2>/dev/null || true)
-    [[ -n $proton_name ]] || proton_name="${PROTON_TOOL}-x86_64"
+    # Protontricks uses the internal name of the Proton tool.
+    proton_name=$(proton_compat_name)
     prepare_dotnet_prefix
     note "Installing .NET Framework 4.8 in the prefix (needed by Content Manager). This takes a few minutes."
     if ! PROTON_VERSION="$proton_name" \
@@ -467,14 +477,15 @@ close_steam() {
 
 apply_steam_settings() {
     local launch=$1 keep_nohesi=${2:-0}
-    local cfg="$STEAM/config/config.vdf" lc="" out rc=0
+    local cfg="$STEAM/config/config.vdf" lc="" out rc=0 tool_name
+    tool_name=$(proton_compat_name)
 
     close_steam || return 1
     lc=$(find "$STEAM/userdata" -mindepth 3 -maxdepth 3 -path '*/config/localconfig.vdf' \
         -printf '%T@ %p\n' 2>/dev/null | sort -nr | head -1 | cut -d' ' -f2- || true)
     if [[ -f $cfg ]]; then
-        if out=$(python3 "$NO_HESI_DIR/vdf_set.py" set-compat-tool "$cfg" "$APPID" "$PROTON_TOOL" 2>&1); then
-            ok "Steam: Assetto Corsa uses $PROTON_TOOL ($out)"
+        if out=$(python3 "$NO_HESI_DIR/vdf_set.py" set-compat-tool "$cfg" "$APPID" "$tool_name" 2>&1); then
+            ok "Steam: Assetto Corsa uses $tool_name ($out)"
         else
             warn "Steam: the Proton version was not set ($out)"
             rc=1

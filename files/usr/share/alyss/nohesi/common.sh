@@ -78,6 +78,23 @@ find_proton() {
     [ -x "$PROTON" ] || die "Proton not found at: $PROTON. Start Assetto Corsa from Steam once with GE-Proton selected."
 }
 
+# On Alyss, / is a small read-only composefs overlay with 0 bytes free. Drive
+# Z: is a link to /, so No Hesi Launcher sees no space on Z: and stops a car or
+# traffic download with "Not enough disk space on Z:". Point Z: at a folder on
+# the game drive that links to every entry of /. All Z:\ paths still resolve,
+# and free space is the free space of that drive.
+ensure_z_drive() {
+    local farm="$PFX/drive_c/alyss-zroot" entry
+    mkdir -p "$farm" || return 1
+    for entry in /*; do
+        ln -sfn "$entry" "$farm/${entry##*/}"
+    done
+    if [ "$(readlink "$PFX/dosdevices/z:" 2>/dev/null || true)" != "../drive_c/alyss-zroot" ]; then
+        rm -f "$PFX/dosdevices/z:" 2>/dev/null || true
+        ln -sfn ../drive_c/alyss-zroot "$PFX/dosdevices/z:" || return 1
+    fi
+}
+
 # Environment for "proton run" outside of Steam.
 proton_env() {
     # The DOTNET_* variables are set system-wide by the Linux .NET SDK (for
