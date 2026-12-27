@@ -1,21 +1,22 @@
 #!/usr/bin/env bash
-# Install Skwir from its Fedora repository and make it the only file manager.
+# Install Skwir from its Fedora repository with all its optional helpers and
+# make it the only file manager.
 set -euo pipefail
 
-# Install Skwir's repository package, then install Skwir from that repository
-# together with the GVfs backends and remote tools Skwir uses for drives,
-# SMB/NFS, phones, cameras, Apple devices, SSH and cloud remotes.
+# Install Skwir's repository package, then install skwir-full (Skwir plus its
+# optional readers) together with the GVfs backends and remote tools Skwir uses
+# for drives, SMB/NFS, phones, cameras, Apple devices, SSH and cloud remotes.
 dnf5 install -y https://skwir.org/rpm/fedora/own/skwir-repository.rpm
 dnf5 install -y \
-    skwir \
-    gvfs gvfs-fuse gvfs-smb gvfs-nfs gvfs-mtp gvfs-gphoto2 gvfs-afc \
-    fuse-sshfs rsync rclone avahi wsdd
+    skwir-full \
+    gvfs gvfs-client gvfs-fuse gvfs-smb gvfs-nfs gvfs-mtp gvfs-gphoto2 gvfs-afc \
+    udisks2 fuse-sshfs rsync rclone fuse3 avahi wsdd
 
 # Fail the build if a Skwir drive or network dependency is missing. Fedora 45
 # does not ship gvfs-afp or gvfs-archive, so only available backends are used.
 required_packages=(
-    skwir gvfs gvfs-fuse gvfs-smb gvfs-nfs gvfs-mtp gvfs-gphoto2 gvfs-afc
-    fuse-sshfs rsync rclone avahi wsdd
+    skwir skwir-full gvfs gvfs-client gvfs-fuse gvfs-smb gvfs-nfs gvfs-mtp
+    gvfs-gphoto2 gvfs-afc udisks2 fuse-sshfs rsync rclone fuse3 avahi wsdd
 )
 for package in "${required_packages[@]}"; do
     if ! rpm -q "${package}" >/dev/null 2>&1; then
@@ -24,13 +25,28 @@ for package in "${required_packages[@]}"; do
     fi
 done
 
-gvfs_files=$(rpm -ql gvfs gvfs-fuse gvfs-smb gvfs-nfs gvfs-mtp gvfs-gphoto2 gvfs-afc)
-for helper in gvfsd-fuse gvfsd-smb gvfsd-nfs gvfsd-mtp gvfsd-gphoto2 gvfsd-afc; do
+gvfs_files=$(rpm -ql gvfs gvfs-client gvfs-fuse gvfs-smb gvfs-nfs gvfs-mtp gvfs-gphoto2 gvfs-afc udisks2)
+for helper in \
+    gvfsd gvfsd-fuse gvfsd-smb gvfsd-nfs gvfsd-mtp gvfsd-gphoto2 gvfsd-afc \
+    gvfsd-network gvfsd-dnssd gvfsd-sftp gvfsd-dav gvfsd-ftp gvfsd-computer \
+    gvfsd-wsdd gvfs-udisks2-volume-monitor; do
     if ! grep -q "/${helper}$" <<<"${gvfs_files}"; then
         echo "ERROR: missing GVfs helper: ${helper}" >&2
         exit 1
     fi
 done
+
+for cmd in gio udisksctl lsblk smbclient mount.cifs; do
+    if ! command -v "${cmd}" >/dev/null 2>&1; then
+        echo "ERROR: missing drive or network command: ${cmd}" >&2
+        exit 1
+    fi
+done
+
+# Nearby servers (a NAS, a Mac or a Windows PC) are discovered with Avahi.
+if [[ -f /usr/lib/systemd/system/avahi-daemon.service ]]; then
+    systemctl enable avahi-daemon.service
+fi
 
 for path in \
     /usr/bin/skwir \
