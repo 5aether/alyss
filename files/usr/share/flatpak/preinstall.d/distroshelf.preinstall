@@ -1,0 +1,5 @@
+# DistroShelf is the graphical manager for Distrobox containers.
+# Keep this file. If you remove it, `flatpak preinstall` will uninstall DistroShelf.
+[Flatpak Preinstall com.ranfdev.DistroShelf]
+Branch=stable
+IsRuntime=false

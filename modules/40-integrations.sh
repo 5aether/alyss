@@ -52,13 +52,14 @@ systemctl set-default graphical.target
 # writes the device choice and the USB rule.
 systemctl enable handbrake.service
 
-# Install Bazaar and Flatseal from Flathub on first boot. The helper keeps
-# retrying until the network is online and respects a user who removes either
-# app later. Fedora's Flatpak remote is not used. Flathub is set up by
-# /usr/share/flatpak/remotes.d/flathub.flatpakrepo.
+# Install Bazaar, Flatseal and DistroShelf from Flathub on first boot. The
+# helper keeps retrying until the network is online and respects a user who
+# removes an app later. Fedora's Flatpak remote is not used. Flathub is set up
+# by /usr/share/flatpak/remotes.d/flathub.flatpakrepo.
 for file in \
     /usr/share/flatpak/preinstall.d/bazaar.preinstall \
-    /usr/share/flatpak/preinstall.d/flatseal.preinstall; do
+    /usr/share/flatpak/preinstall.d/flatseal.preinstall \
+    /usr/share/flatpak/preinstall.d/distroshelf.preinstall; do
     if [[ ! -f "${file}" ]]; then
         echo "ERROR: missing Flatpak preinstall file: ${file}" >&2
         exit 1
