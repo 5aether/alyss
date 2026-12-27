@@ -31,7 +31,19 @@ dnf5 install -y --setopt=install_weak_deps=False \
     rsms-inter-fonts jetbrains-mono-fonts \
     fuse fuse-libs fuse3 fuse3-libs flatpak \
     python3 python3-gobject gdk-pixbuf2 libnotify usbutils libusb1 \
-    just xdg-utils wl-clipboard fastfetch
+    just xdg-utils wl-clipboard fastfetch \
+    xdg-user-dirs
+
+# Keep the xdg-user-dirs-update command and its default folders, but remove
+# the package so its autostart entry, service and translations are not shipped.
+tmp=$(mktemp -d)
+cp /usr/bin/xdg-user-dirs-update "$tmp/"
+cp /etc/xdg/user-dirs.defaults /etc/xdg/user-dirs.conf "$tmp/"
+dnf5 remove -y --no-autoremove xdg-user-dirs
+install -D -m 0755 "$tmp/xdg-user-dirs-update" /usr/local/bin/xdg-user-dirs-update
+install -D -m 0644 "$tmp/user-dirs.defaults" /etc/xdg/user-dirs.defaults
+install -D -m 0644 "$tmp/user-dirs.conf" /etc/xdg/user-dirs.conf
+rm -rf "$tmp"
 
 # The image must be able to mount local disks and SMB/NFS shares out of the
 # box. Fail the build if a package or key command is missing.
@@ -50,10 +62,15 @@ for package in "${required_packages[@]}"; do
     fi
 done
 
-required_commands=(lsblk blkid findmnt udisksctl nmcli nm-online smbclient smbd mount.cifs wpa_supplicant notify-send)
+required_commands=(lsblk blkid findmnt udisksctl nmcli nm-online smbclient smbd mount.cifs wpa_supplicant notify-send xdg-user-dirs-update)
 for cmd in "${required_commands[@]}"; do
     if ! command -v "${cmd}" >/dev/null 2>&1; then
         echo "ERROR: missing command: ${cmd}" >&2
         exit 1
     fi
 done
+
+if rpm -q xdg-user-dirs >/dev/null 2>&1; then
+    echo "ERROR: the xdg-user-dirs package is still installed" >&2
+    exit 1
+fi
