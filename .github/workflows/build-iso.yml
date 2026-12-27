@@ -141,6 +141,6 @@ jobs:
               --title "Alyss Installer ISO (${{ matrix.variant }})" \
               --notes "Light network installer. You need internet during the install. Write the ISO to a USB drive with Fedora Media Writer or dd." \
               --prerelease \
-              --latest=false \
+              --latest=false
           fi
           gh release upload "${tag}" dist/* --clobber
