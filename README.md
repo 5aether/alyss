@@ -89,10 +89,10 @@ Alyss is built on the work of these projects. Thank you.
 
 | | Project | What it gives Alyss |
 |:--:|:--|:--|
-| 🌌 | [**Niri**](https://github.com/YaLTeR/niri) | The Wayland desktop compositor |
-| 🐚 | [**Mandara Shell**](https://github.com/theHamdiz/mandara) | The shell, panel, login screen and notifications |
+| 🌌 | [**Niri**](https://niri-wm.github.io/niri/) | The Wayland desktop compositor |
+| 🐚 | [**Mandara Shell**](https://mandara.sh/) | The shell, panel, login screen and notifications |
 | 🎩 | [**Fedora**](https://fedoraproject.org/) | The base system and package sources |
-| 💙 | [**Universal Blue**](https://universal.blue/) | The OGC kernel, NVIDIA open driver and Homebrew base |
+| 💙 | [**Universal Blue**](https://universal-blue.org/) | The OGC kernel, NVIDIA open driver and Homebrew base |
 | 🗂️ | [**Skwir**](https://skwir.org/) | The file manager |
 
 ---
