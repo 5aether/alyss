@@ -13,21 +13,77 @@ import termios
 import tty
 import unicodedata
 
-USE_COLOR = sys.stdout.isatty() and os.environ.get("NO_COLOR") is None
+NO_COLOR = os.environ.get("NO_COLOR") is not None
+USE_COLOR = sys.stdout.isatty() and not NO_COLOR
+SUBTITLE = "Update all of your system in a second."
+
+ACCENT_NAMES = {
+    "blue": (53, 132, 228),
+    "teal": (33, 144, 164),
+    "green": (58, 148, 74),
+    "yellow": (200, 136, 0),
+    "orange": (237, 91, 0),
+    "red": (230, 45, 66),
+    "pink": (213, 97, 153),
+    "purple": (145, 65, 172),
+    "slate": (111, 131, 150),
+}
+
+
+def detect_accent():
+    """Read the GTK4 accent color from the desktop portal, then GSettings."""
+    if not USE_COLOR:
+        return (110, 170, 255)
+    try:
+        result = subprocess.run(
+            [
+                "gdbus", "call", "--session",
+                "--dest", "org.freedesktop.portal.Desktop",
+                "--object-path", "/org/freedesktop/portal/desktop",
+                "--method", "org.freedesktop.portal.Settings.Read",
+                "org.freedesktop.appearance", "accent-color",
+            ],
+            capture_output=True, text=True, timeout=1.5, check=False,
+        )
+        if result.returncode == 0:
+            match = re.search(
+                r"<<\s*\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)\s*\)\s*>>",
+                result.stdout,
+            )
+            if match:
+                return tuple(round(float(part) * 255) for part in match.groups())
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    try:
+        result = subprocess.run(
+            ["gsettings", "get", "org.gnome.desktop.interface", "accent-color"],
+            capture_output=True, text=True, timeout=1.5, check=False,
+        )
+        if result.returncode == 0:
+            name = result.stdout.strip().strip("'\"")
+            if name in ACCENT_NAMES:
+                return ACCENT_NAMES[name]
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return (110, 170, 255)
+
+
+def fg(rgb):
+    return f"\x1b[38;2;{rgb[0]};{rgb[1]};{rgb[2]}m" if USE_COLOR else ""
+
+
 RESET = "\x1b[0m" if USE_COLOR else ""
 BOLD = "\x1b[1m" if USE_COLOR else ""
 DIM = "\x1b[2m" if USE_COLOR else ""
-ACCENT = "\x1b[38;2;110;170;255m" if USE_COLOR else ""
-PURPLE = "\x1b[38;2;155;125;255m" if USE_COLOR else ""
+ACCENT = fg(detect_accent())
 GREEN = "\x1b[38;2;120;220;150m" if USE_COLOR else ""
 RED = "\x1b[38;2;255;120;120m" if USE_COLOR else ""
 YELLOW = "\x1b[38;2;245;200;120m" if USE_COLOR else ""
 
-SUBTITLE = "Update all of your system in a second."
 ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
-HELP_FULL = "↑/↓ move   space toggle   a all   enter update   q quit"
-HELP_COMPACT = "↑↓ move  space toggle  a all  enter update  q quit"
-HELP_TINY = "↑↓ space a enter q"
+HELP_WIDE = "↑/↓ move   space toggle   a all   enter update   q quit"
+HELP_MED = ["↑/↓ move  space toggle  a all", "enter update  q quit"]
+HELP_NARROW = "↑/↓ space a enter q"
 
 
 def find_brew():
@@ -84,7 +140,7 @@ def source_selected_default(source):
 
 
 def print_list(sources):
-    print(f"{PURPLE}✦{RESET} {BOLD}{ACCENT}Alyss Update{RESET}")
+    print(f"{ACCENT}✦{RESET} {BOLD}{ACCENT}Alyss Update{RESET}")
     print(f"  {DIM}{SUBTITLE}{RESET}")
     print()
     for source in sources:
@@ -121,7 +177,7 @@ def ensure_sudo():
 
 def apply_sources(sources, selected):
     print()
-    print(f"{PURPLE}✦{RESET} {BOLD}{ACCENT}Alyss Update{RESET}")
+    print(f"{ACCENT}✦{RESET} {BOLD}{ACCENT}Alyss Update{RESET}")
     print(f"  {DIM}{SUBTITLE}{RESET}")
     print()
 
@@ -321,196 +377,160 @@ def source_style(source, selected):
     return f"{DIM}○{RESET}", "", DIM, "skipped", DIM
 
 
-def source_lines_wide(source, current, selected, width):
-    pointer = f"{PURPLE}❯{RESET}" if current else " "
+def source_lines(source, current, selected, left, usable, layout):
+    pointer = f"{ACCENT}❯{RESET}" if current else " "
     box, name_code, desc_code, status_plain, status_code = source_style(source, selected)
-    prefix = f"  {pointer} {box}  "
-    name_width = 16
-    status_width = 14
-    desc_width = max(1, width - 7 - name_width - 2 - 2 - status_width)
-    name_plain = fit(source["name"], name_width)
-    name_text = name_plain + " " * (name_width - display_width(name_plain))
-    desc_plain = fit(source["desc"], desc_width)
-    desc_text = desc_plain + " " * (desc_width - display_width(desc_plain))
-    status_text = fit(status_plain, status_width)
-    line = (
-        f"{prefix}{name_code}{name_text}{RESET}  "
-        f"{desc_code}{desc_text}{RESET}  {status_code}{status_text}{RESET}"
-    )
-    return [line]
+    prefix_w = display_width(left) + 5
 
-
-def source_lines_stacked(source, current, selected, width):
-    pointer = f"{PURPLE}❯{RESET}" if current else " "
-    box, name_code, desc_code, status_plain, status_code = source_style(source, selected)
-    prefix = f"  {pointer} {box}  "
-    available = max(1, width - 7)
-    name_plain = source["name"]
-    if display_width(name_plain) + 2 + display_width(status_plain) <= available:
-        gap = available - display_width(name_plain) - display_width(status_plain)
-        line1 = (
-            f"{prefix}{name_code}{name_plain}{RESET}"
-            f"{' ' * gap}{status_code}{status_plain}{RESET}"
+    if layout == "wide":
+        name_w = 16
+        status_w = 14
+        desc_w = max(10, usable - prefix_w - name_w - 4 - status_w)
+        name_text = pad(fit(source["name"], name_w), name_w)
+        desc_text = pad(fit(source["desc"], desc_w), desc_w)
+        status_text = pad(fit(status_plain, status_w), status_w)
+        line = (
+            f"{left}{pointer} {box}  {name_code}{name_text}{RESET}  "
+            f"{desc_code}{desc_text}{RESET}  {status_code}{status_text}{RESET}"
         )
-        status_shown = True
-    else:
-        line1 = f"{prefix}{name_code}{fit(name_plain, available)}{RESET}"
+        return [line]
+
+    if layout == "stacked":
+        available = max(1, usable - prefix_w)
+        name_plain = fit(source["name"], available)
+        status_w = display_width(status_plain)
         status_shown = False
-
-    indent = " " * 7
-    desc_available = max(1, width - 7)
-    status_width = display_width(status_plain)
-    if not status_shown and status_plain and desc_available >= 6 + 2 + status_width:
-        desc_width = desc_available - status_width - 2
-        desc_plain = fit(source["desc"], desc_width)
-        desc_text = desc_plain + " " * (desc_width - display_width(desc_plain))
-        line2 = (
-            f"{indent}{desc_code}{desc_text}{RESET}  "
-            f"{status_code}{status_plain}{RESET}"
-        )
-    else:
-        line2 = f"{indent}{desc_code}{fit(source['desc'], desc_available)}{RESET}"
-    return [line1, line2]
-
-
-def source_lines_compact(source, current, selected, width):
-    pointer = f"{PURPLE}❯{RESET}" if current else " "
-    box, name_code, desc_code, _, _ = source_style(source, selected)
-    prefix = f"  {pointer} {box}  "
-    available = max(1, width - 7)
-    if width >= 52:
-        name_width = 16
-        name_plain = fit(source["name"], name_width)
-        name_text = name_plain + " " * (name_width - display_width(name_plain))
-        desc_width = max(1, width - 7 - name_width - 2)
-        desc_plain = fit(source["desc"], desc_width)
-        desc_text = desc_plain + " " * (desc_width - display_width(desc_plain))
-        line = f"{prefix}{name_code}{name_text}{RESET}  {desc_code}{desc_text}{RESET}"
-    elif width >= 30:
-        name_plain = fit(source["name"], min(14, available))
-        desc_room = available - display_width(name_plain) - 2
-        if desc_room >= 4:
-            desc_plain = fit(source["desc"], desc_room)
-            line = (
-                f"{prefix}{name_code}{name_plain}{RESET}  "
-                f"{desc_code}{desc_plain}{RESET}"
+        if display_width(name_plain) + 2 + status_w <= available:
+            gap = available - display_width(name_plain) - status_w
+            line1 = (
+                f"{left}{pointer} {box}  {name_code}{name_plain}{RESET}"
+                f"{' ' * gap}{status_code}{status_plain}{RESET}"
+            )
+            status_shown = True
+        else:
+            line1 = f"{left}{pointer} {box}  {name_code}{name_plain}{RESET}"
+        indent = " " * prefix_w
+        if not status_shown and usable - prefix_w >= status_w + 10:
+            desc_w = max(1, usable - prefix_w - status_w - 2)
+            line2 = (
+                f"{indent}{desc_code}{pad(fit(source['desc'], desc_w), desc_w)}{RESET}  "
+                f"{status_code}{status_plain}{RESET}"
             )
         else:
-            line = f"{prefix}{name_code}{name_plain}{RESET}"
-    else:
-        line = f"{prefix}{name_code}{fit(source['name'], available)}{RESET}"
+            line2 = f"{indent}{desc_code}{fit(source['desc'], max(1, usable - prefix_w))}{RESET}"
+        return [line1, line2]
+
+    available = max(1, usable - prefix_w + 1)
+    line = f"{left}{pointer} {box} {name_code}{fit(source['name'], available)}{RESET}"
     return [line]
 
 
-def help_lines(width, rows):
-    indent = "  "
-    if rows < 12 or width < 34:
-        return [f"{DIM}{indent}{fit(HELP_TINY, max(1, width - 2))}{RESET}"]
-    if width >= 60:
-        return [f"{DIM}{indent}{fit(HELP_FULL, width - 2)}{RESET}"]
-    words = HELP_COMPACT.split("  ")
-    wrapped = []
-    current = ""
-    for word in words:
-        candidate = word if not current else f"{current}  {word}"
-        if display_width(candidate) <= width - 2:
-            current = candidate
-        else:
-            if current:
-                wrapped.append(current)
-            current = word
-    if current:
-        wrapped.append(current)
-    if len(wrapped) > 2:
-        return [f"{DIM}{indent}{fit(HELP_TINY, width - 2)}{RESET}"]
-    return [f"{DIM}{indent}{fit(line, width - 2)}{RESET}" for line in wrapped]
+def help_lines(usable, rows):
+    if rows < 6 or usable < 10:
+        return []
+    if usable >= 68:
+        return [HELP_WIDE]
+    if usable >= 34:
+        return HELP_MED if rows >= 9 else [HELP_NARROW]
+    if usable >= 20 and rows >= 10:
+        return [HELP_NARROW]
+    return []
 
 
 def draw(sources, selected, current, message, scroll):
     width, rows = terminal_size()
-    title = f"  {PURPLE}✦{RESET}  {BOLD}{ACCENT}Alyss Update{RESET}"
-    subtitle = f"     {DIM}{fit(SUBTITLE, max(1, width - 5))}{RESET}"
-    rule_width = max(0, min(width - 4, 64))
-    rule = f"  {DIM}{'─' * rule_width}{RESET}" if rule_width > 0 else ""
-    help_out = help_lines(width, rows)
+    maxw = max(0, width - 1)
+    if maxw < 1 or rows < 1:
+        return scroll
 
-    if rows <= 2:
-        header = [title] if rows == 2 else []
-        tall = False
-        medium = False
-        footer_prefix = []
-        footer_suffix = []
-        summary_lines = 0
-        help_out = []
+    left = "  " if maxw >= 24 else ""
+    usable = max(1, maxw - display_width(left))
+    title_plain = "✦  Alyss Update"
+    if usable >= display_width(title_plain) + 2:
+        title = f"{left}{ACCENT}✦{RESET}  {BOLD}{ACCENT}Alyss Update{RESET}"
     else:
-        tall = rows >= 18 and width >= 32
-        medium = 10 <= rows < 18
-        if tall:
-            header = ["", title]
-            if width >= 36:
-                header.append(subtitle)
-            header.extend([rule, ""])
-            footer_prefix = ["", rule]
-            footer_suffix = ["", *help_out]
-        elif medium:
-            header = [title] + ([rule] if rule and width >= 16 else [])
-            footer_prefix = []
-            footer_suffix = help_out
-        else:
-            header = [title]
-            footer_prefix = []
-            footer_suffix = help_out if rows >= 7 else []
-        summary_lines = 1
+        title = f"{left}{ACCENT}✦{RESET}"
+    rule = f"{left}{DIM}{'─' * min(usable, 64)}{RESET}"
 
+    if rows >= 8:
+        header = ["", title]
+        if usable >= 20:
+            header.append(f"{left}   {DIM}{fit(SUBTITLE, max(1, usable - 3))}{RESET}")
+        if usable >= 8:
+            header.append(rule)
+        header.append("")
+    elif rows >= 3:
+        header = [title]
+        if usable >= 8:
+            header.append(rule)
+    else:
+        header = [title]
+
+    help_plain = help_lines(usable, rows)
+    footer_blank = 1 if help_plain and rows >= 16 else 0
+    summary_count = 1 if rows >= 3 else 0
     source_area = max(
         0,
-        rows - len(header) - len(footer_prefix) - summary_lines - len(footer_suffix),
+        rows - len(header) - footer_blank - summary_count - len(help_plain),
     )
 
-    if width >= 68:
+    wide = usable >= 72 and source_area >= 1
+    stacked = (not wide) and usable >= 24 and source_area >= 2
+    if wide:
         layout = "wide"
-    elif rows >= 10 and source_area >= 2:
+    elif stacked:
         layout = "stacked"
     else:
         layout = "compact"
     slot_lines = 2 if layout == "stacked" else 1
-    visible = max(1, source_area // slot_lines)
+    visible = source_area // slot_lines if source_area >= slot_lines else 0
 
     total = len(sources)
-    if current < scroll:
-        scroll = current
-    if current >= scroll + visible:
-        scroll = current - visible + 1
-    scroll = min(max(0, scroll), max(0, total - visible))
-    shown = sources[scroll : scroll + visible]
+    if visible > 0:
+        visible = min(visible, total)
+        if current < scroll:
+            scroll = current
+        if current >= scroll + visible:
+            scroll = current - visible + 1
+        scroll = min(max(0, scroll), max(0, total - visible))
+        shown = list(range(scroll, scroll + visible))
+    else:
+        scroll = 0
+        shown = []
 
     source_out = []
-    for offset, source in enumerate(shown):
-        index = scroll + offset
-        row = source_lines_wide if layout == "wide" else (
-            source_lines_stacked if layout == "stacked" else source_lines_compact
+    for index in shown:
+        source_out.extend(
+            source_lines(sources[index], index == current, selected, left, usable, layout)
         )
-        source_out.extend(row(source, index == current, selected, width))
 
-    count = len(selected)
-    available_count = sum(1 for s in sources if s["available"])
-    summary_text = f"{count} of {available_count} available sources selected"
-    if len(shown) < total:
-        summary_text += f"  ·  {scroll + 1}–{scroll + len(shown)} of {total}"
-    if summary_lines:
+    summary_out = []
+    if summary_count:
+        count = len(selected)
+        available_count = sum(1 for s in sources if s["available"])
+        summary_text = f"{count} of {available_count} available sources selected"
+        if shown and len(shown) < total:
+            summary_text += f"  ·  {scroll + 1}–{scroll + len(shown)} of {total}"
         if message:
-            summary_out = f"  {YELLOW}{fit(message, max(1, width - 2))}{RESET}"
+            summary_out.append(f"{left}{YELLOW}{fit(message, usable)}{RESET}")
         else:
-            summary_out = f"  {DIM}{fit(summary_text, max(1, width - 2))}{RESET}"
-    else:
-        summary_out = ""
+            summary_out.append(f"{left}{DIM}{fit(summary_text, usable)}{RESET}")
 
-    lines = header + source_out + footer_prefix
-    if summary_lines:
-        lines.append(summary_out)
-    lines.extend(footer_suffix)
-    lines = [clip_ansi(line, width) for line in lines[:rows]]
-    sys.stdout.write("\x1b[2J\x1b[H" + "\r\n".join(lines))
+    footer = []
+    if footer_blank and help_plain:
+        footer.append("")
+    for line in help_plain:
+        footer.append(f"{left}{DIM}{fit(line, usable)}{RESET}")
+
+    lines = header + source_out + summary_out + footer
+    lines = [clip_ansi(line, maxw) for line in lines[:rows]]
+
+    out = ["\x1b[H"]
+    for index, line in enumerate(lines, 1):
+        out.append(f"\x1b[{index};1H{line}\x1b[K")
+    if len(lines) < rows:
+        out.append(f"\x1b[{len(lines) + 1};1H\x1b[J")
+    sys.stdout.write("".join(out))
     sys.stdout.flush()
     return scroll
 
@@ -528,7 +548,7 @@ def interactive(sources):
     old_wakeup = signal.set_wakeup_fd(wake_w, warn_on_full_buffer=False)
     old_winch = signal.getsignal(signal.SIGWINCH)
     signal.signal(signal.SIGWINCH, lambda _signum, _frame: None)
-    sys.stdout.write("\x1b[?1049h\x1b[?25l\x1b]2;Alyss Update\x07")
+    sys.stdout.write("\x1b[?1049h\x1b[?25l\x1b[2J\x1b]2;Alyss Update\x07")
     sys.stdout.flush()
     try:
         tty.setraw(fd)
