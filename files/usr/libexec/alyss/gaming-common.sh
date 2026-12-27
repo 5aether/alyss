@@ -298,6 +298,29 @@ install_dotnet() {
     fi
 }
 
+# Check that a ZIP file is valid and has the named file. A partial download or
+# a server error page is not a ZIP file.
+zip_ok() {
+    python3 - "$1" "$2" <<'PY'
+import sys, zipfile
+try:
+    import codecs
+    codecs.lookup("cp437")
+    enc = None
+except LookupError:
+    enc = "latin_1"
+try:
+    with zipfile.ZipFile(sys.argv[1], metadata_encoding=enc) as z:
+        names = [
+            n.replace("\\", "/").rstrip("/").split("/")[-1].lower()
+            for n in z.namelist()
+        ]
+except Exception:
+    sys.exit(1)
+sys.exit(0 if sys.argv[2].lower() in names else 1)
+PY
+}
+
 install_cm() {
     local exe="$GAME/AssettoCorsa.exe"
     local bak="$GAME/AssettoCorsa.exe.bak"
@@ -321,7 +344,16 @@ for a in d.get("assets", []):
         print(a.get("browser_download_url", ""))
         break' 2>/dev/null)
     [[ -n $url ]] || url="https://acstuff.club/app/latest.zip"
-    download "$url" "$zip" || fail "Could not download Content Manager."
+    local attempt
+    for attempt in 1 2; do
+        download "$url" "$zip" || fail "Could not download Content Manager."
+        zip_ok "$zip" "content manager.exe" && break
+        rm -f "$zip"
+        if [[ $attempt == 2 ]]; then
+            fail "The Content Manager download is not a valid ZIP file."
+        fi
+        note "The Content Manager download was damaged. Downloading it again."
+    done
     if ! python3 - "$zip" "$new" <<'PY'
 import sys, zipfile
 try:
@@ -358,8 +390,17 @@ PY
 # next to acs.exe. Existing files are replaced; extra files are left alone.
 install_csp() {
     local zip="$CACHE/lights-patch-v0.3.1.zip"
-    download "https://acstuff.club/patch/?get=0.3.1" "$zip" ||
-        fail "Could not download Custom Shaders Patch 0.3.1."
+    local attempt
+    for attempt in 1 2; do
+        download "https://acstuff.club/patch/?get=0.3.1" "$zip" ||
+            fail "Could not download Custom Shaders Patch 0.3.1."
+        zip_ok "$zip" "dwrite.dll" && break
+        rm -f "$zip"
+        if [[ $attempt == 2 ]]; then
+            fail "The Custom Shaders Patch 0.3.1 download is not a valid ZIP file."
+        fi
+        note "The Custom Shaders Patch download was damaged. Downloading it again."
+    done
     if ! python3 - "$zip" "$GAME" <<'PY'
 import os, shutil, sys, zipfile
 zpath, game = sys.argv[1], sys.argv[2]
