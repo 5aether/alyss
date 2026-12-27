@@ -1,12 +1,19 @@
 #!/usr/bin/env bash
-# Set up Alyss branding. The version is read from the Fedora base image, so a
-# new FROM tag (for example 45 -> 46) updates every branded file.
+# Set up Alyss branding. The version is Fedora major.build, for example
+# 45.123. The build workflow sets ALYSS_VERSION; local builds fall back to the
+# Fedora base VERSION_ID, so a new FROM tag (for example 45 -> 46) updates the
+# major number.
 set -euo pipefail
 
 # Read the version and lifecycle data from the original Fedora os-release.
 # shellcheck source=/dev/null
 . /usr/lib/os-release
-ALYSS_VERSION="${VERSION_ID:?Fedora base os-release has no VERSION_ID}"
+BASE_VERSION="${VERSION_ID:?Fedora base os-release has no VERSION_ID}"
+ALYSS_VERSION="${ALYSS_VERSION:-${BASE_VERSION}}"
+if [[ ! ${ALYSS_VERSION} =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+    echo "ERROR: invalid Alyss version: ${ALYSS_VERSION}" >&2
+    exit 1
+fi
 BASE_RELEASE_TYPE="${RELEASE_TYPE:-stable}"
 BASE_SUPPORT_END="${SUPPORT_END:-}"
 

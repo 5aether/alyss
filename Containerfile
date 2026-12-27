@@ -32,6 +32,9 @@ RUN mkdir -p /repos && \
 # December 2026, so Alyss uses the official minimal image. See the README.
 FROM quay.io/fedora/fedora-bootc:45 AS build-base
 
+# Alyss version (Fedora major.build number), set by the build workflow.
+ARG ALYSS_VERSION=""
+
 # Each module is one build step. If you change a module, that step and the
 # steps after it are rebuilt.
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \

@@ -28,7 +28,7 @@ jobs:
     runs-on: ubuntu-26.04
 
     permissions:
-      contents: read
+      contents: write
       packages: write
       id-token: write
 
@@ -68,6 +68,13 @@ jobs:
           echo "IMAGE_REGISTRY=${IMAGE_REGISTRY,,}" >> ${GITHUB_ENV}
           echo "IMAGE_NAME=${IMAGE_NAME,,}" >> ${GITHUB_ENV}
           echo "NVIDIA_IMAGE_NAME=${IMAGE_NAME}-nvidia" >> ${GITHUB_ENV}
+          # Version is Fedora major.build number, for example 45.31.
+          FEDORA_VERSION=$(sed -nE 's|^FROM quay.io/fedora/fedora-bootc:([0-9]+).*|\1|p' Containerfile | head -n1)
+          if [[ ! "${FEDORA_VERSION}" =~ ^[0-9]+$ ]]; then
+            echo "::error::Could not read the Fedora version from Containerfile"
+            exit 1
+          fi
+          echo "ALYSS_VERSION=${FEDORA_VERSION}.${GITHUB_RUN_NUMBER}" >> ${GITHUB_ENV}
 
       - name: Install Cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
@@ -197,3 +204,27 @@ jobs:
             "${IMAGE_REGISTRY}/${NVIDIA_IMAGE_NAME}@${NVIDIA_DIGEST}"; do
             cosign sign -y --new-bundle-format=false --use-signing-config=false --key env://COSIGN_PRIVATE_KEY "${ref}"
           done
+
+      # Publish the version as a GitHub release. The Alyss Update tray reads
+      # the newest vX.Y release tag and notifies the user about it.
+      - name: Publish GitHub release
+        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ env.ALYSS_VERSION }}
+        run: |
+          set -euo pipefail
+          tag="v${VERSION}"
+          if gh release view "${tag}" >/dev/null 2>&1; then
+            echo "Release ${tag} already exists."
+            exit 0
+          fi
+          gh release create "${tag}" \
+            --title "Alyss ${VERSION}" \
+            --notes "Alyss ${VERSION} is available.
+
+- Generic image: \`ghcr.io/${IMAGE_REGISTRY}/${IMAGE_NAME}:latest\`
+- NVIDIA image: \`ghcr.io/${IMAGE_REGISTRY}/${NVIDIA_IMAGE_NAME}:latest\`
+
+Update with Alyss Update or \`sudo bootc upgrade\`."
