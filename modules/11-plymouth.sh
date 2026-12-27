@@ -35,7 +35,7 @@ for path in "${theme_dir}/alyss.plymouth" "${theme_dir}/watermark.png" /etc/plym
         exit 1
     fi
 done
-if [[ ! -d /usr/lib/dracut/modules.d/90plymouth ]]; then
+if ! compgen -G '/usr/lib/dracut/modules.d/*plymouth' >/dev/null; then
     echo "ERROR: the dracut plymouth module is missing" >&2
     exit 1
 fi
