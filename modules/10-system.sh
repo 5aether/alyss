@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Base packages and services for every session: audio, networking, Bluetooth,
-# power and disk tools, keyring, FUSE for AppImages, Flatpak, fonts and basic
-# desktop tools.
+# power and disk tools, FUSE for AppImages, Flatpak, fonts and basic desktop
+# tools. Keyring packages are installed in module 18.
 set -euo pipefail
 
 # Update every package from the Fedora repositories before installing Alyss
@@ -25,7 +25,7 @@ dnf5 install -y --setopt=install_weak_deps=False \
     ntfs-3g ntfs-3g-system-compression cryptsetup lvm2 mdadm \
     samba samba-client cifs-utils nfs-utils \
     upower power-profiles-daemon i2c-tools \
-    gnome-keyring gnome-keyring-pam polkit \
+    polkit \
     sound-theme-freedesktop \
     google-noto-sans-fonts google-noto-color-emoji-fonts \
     rsms-inter-fonts jetbrains-mono-fonts \
