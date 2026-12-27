@@ -64,28 +64,15 @@ If you do not like it, go back with `sudo bootc rollback`.
 
 ## What you get
 
-- **Desktop** · Niri, Mandara Shell, Kitty, Fastfetch and a purple Alyss boot splash.
-- **Apps** · Bazaar app store, Flatseal, DistroShelf, Skwir file manager, GParted and GNOME Disks.
+- **Desktop** · Niri with Mandara Shell
 - **Gaming** · Native Steam, GameMode, MangoHud and Gamescope. `ujust` setups for Content Manager, No Hesi, Handbrake and Deadband.
 - **Performance** · Signed OGC kernel, signed NVIDIA open driver in the NVIDIA image, full codecs and GPU firmware.
-- **Updates** · A tray icon tells you when a new Alyss version is ready. Alyss Update updates the system, Flatpak apps and Homebrew in one step.
 
 ---
 
 ## Updates
 
-A new Alyss image is built every day. Versions look like **45.31** or **45.32**:
-the first number is the Fedora version, the second number goes up with every build.
-When Fedora 46 comes out, the version becomes **46.1**, **46.2** and so on.
-
-The **Alyss Update** tray icon stays in the background. It shows the Alyss Alt
-logo in the tray and sends a notification when a new version is on GitHub.
-
-Click the icon for the menu:
-
-1. **Open Updater** — start Alyss Update.
-2. **Check for Updates** — check GitHub right now.
-3. **Quit** — close the tray icon and stop the updater service.
+The **Alyss Update** tray icon stays in the background. It shows in the tray and sends a notification when a new version is on GitHub.
 
 You can also update from a terminal:
 
@@ -93,9 +80,6 @@ You can also update from a terminal:
 alyss-update          # menu: system image, Flatpak apps and Homebrew
 sudo bootc upgrade    # system image only
 ```
-
-Reboot after a system image update. The tray runs as a user service:
-`systemctl --user status alyss-update-tray`.
 
 ---
 
@@ -109,14 +93,7 @@ Alyss is built on the work of these projects. Thank you.
 | 🐚 | [**Mandara Shell**](https://github.com/theHamdiz/mandara) | The shell, panel, login screen and notifications |
 | 🎩 | [**Fedora**](https://fedoraproject.org/) | The base system and package sources |
 | 💙 | [**Universal Blue**](https://universal.blue/) | The OGC kernel, NVIDIA open driver and Homebrew base |
-| ⚡ | [**RPM Fusion**](https://rpmfusion.org/) | Full codecs and Steam packages |
-| 📦 | [**Flathub**](https://flathub.org/) | The app store and Flatpak apps |
 | 🗂️ | [**Skwir**](https://skwir.org/) | The file manager |
-| 🐳 | [**Distrobox**](https://github.com/89luca89/distrobox) & [**Podman**](https://podman.io/) | Containers for other Linux distributions |
-| 🍺 | [**Homebrew**](https://brew.sh/) | Command line apps |
-| 🐱 | [**Kitty**](https://sw.kovidgoyal.net/kitty/) | The terminal |
-| ⚡ | [**Fastfetch**](https://github.com/fastfetch-cli/fastfetch) | System information in the terminal |
-| 🎨 | [**Plymouth**](https://www.freedesktop.org/wiki/Software/Plymouth/) | The boot splash |
 
 ---
 
