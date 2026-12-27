@@ -5,10 +5,23 @@
     "source": "/usr/share/alyss/fastfetch-logo.txt",
     "padding": {
       "top": 1,
+      "bottom": 0,
       "right": 3
     },
     "color": {
-      "1": "38;2;110;170;255"
+      "1": "38;2;134;182;255"
+    }
+  },
+  "display": {
+    "key": {
+      "width": 11,
+      "type": "string"
+    },
+    "separator": "  ",
+    "color": {
+      "keys": "38;2;95;224;212",
+      "title": "38;2;233;201;139",
+      "output": "38;2;228;240;244"
     }
   },
   "modules": [
