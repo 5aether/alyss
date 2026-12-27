@@ -10,6 +10,7 @@ FEDORA_VERSION="${VERSION_ID:?os-release has no VERSION_ID}"
 # RPM Fusion stays in the final image. Module 90 keeps its repository files
 # and signing keys and fails the build if they are missing.
 dnf5 install -y --setopt=install_weak_deps=False \
+    dnf5-plugins \
     "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-${FEDORA_VERSION}.noarch.rpm" \
     "https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-${FEDORA_VERSION}.noarch.rpm"
 
