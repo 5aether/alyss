@@ -125,6 +125,8 @@ FROM generic AS nvidia
 # The generic image has no repositories. Restore clean Fedora repository files
 # for the NVIDIA package install; module 90 removes them again.
 COPY --from=fedora-repos /repos/ /usr/share/dnf5/repos.d/
+# dnf5 config-manager, used by nvidia-install.sh, needs this directory.
+RUN install -d -m 0755 /etc/dnf/repos.override.d
 
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=cache,dst=/var/cache \
