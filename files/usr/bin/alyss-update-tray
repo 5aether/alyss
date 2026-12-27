@@ -153,19 +153,23 @@ def format_version(version):
 
 
 def current_version():
+    values = {}
     try:
         with open("/etc/os-release", encoding="utf-8") as handle:
             for line in handle:
-                if line.startswith("VERSION_ID="):
-                    value = line.split("=", 1)[1].strip().strip('"').strip("'")
-                    version = parse_version(value)
-                    if version:
-                        return version
-                    major = re.match(r"(\d+)", value)
-                    if major:
-                        return (int(major.group(1)), 0)
+                if "=" in line:
+                    key, value = line.split("=", 1)
+                    values[key.strip()] = value.strip().strip('"').strip("'")
     except OSError:
         pass
+    for key in ("ALYSS_VERSION", "IMAGE_VERSION", "VERSION_ID"):
+        value = values.get(key, "")
+        version = parse_version(value)
+        if version:
+            return version
+        major = re.match(r"(\d+)", value)
+        if major:
+            return (int(major.group(1)), 0)
     return (0, 0)
 
 

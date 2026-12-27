@@ -23,7 +23,11 @@ NAME="Alyss"
 VERSION="${ALYSS_VERSION}"
 ID=alyss
 ID_LIKE="fedora"
-VERSION_ID="${ALYSS_VERSION}"
+# Keep VERSION_ID at the Fedora major (for example 45) so Fedora tools,
+# dnf $releasever and RPM Fusion URLs keep working. The full Alyss version
+# (for example 45.34) is in ALYSS_VERSION and IMAGE_VERSION.
+VERSION_ID="${BASE_VERSION}"
+ALYSS_VERSION="${ALYSS_VERSION}"
 VERSION_CODENAME=""
 PRETTY_NAME="Alyss ${ALYSS_VERSION}"
 ANSI_COLOR="0;38;2;110;170;255"
