@@ -224,7 +224,7 @@ jobs:
             --title "Alyss ${VERSION}" \
             --notes "Alyss ${VERSION} is available.
 
-- Generic image: \`ghcr.io/${IMAGE_REGISTRY}/${IMAGE_NAME}:latest\`
-- NVIDIA image: \`ghcr.io/${IMAGE_REGISTRY}/${NVIDIA_IMAGE_NAME}:latest\`
+- Generic image: 'ghcr.io/${IMAGE_REGISTRY}/${IMAGE_NAME}:latest'
+- NVIDIA image: 'ghcr.io/${IMAGE_REGISTRY}/${NVIDIA_IMAGE_NAME}:latest'
 
-Update with Alyss Update or \`sudo bootc upgrade\`."
+Update with Alyss Update or 'sudo bootc upgrade'."
