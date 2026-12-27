@@ -26,8 +26,8 @@ Download the ISO directly. No build needed.
 
 | Edition | ISO | Checksum |
 |:--|:--|:--|
-| **Generic** (AMD, Intel and other x86_64) | **[Download Alyss-Installer-Generic.iso](https://github.com/5aether/alyss/releases/download/iso-generic/Alyss-Installer-Generic.iso)** | [SHA-256](https://github.com/5aether/alyss/releases/download/iso-generic/Alyss-Installer-Generic.iso.sha256) |
-| **NVIDIA** (RTX 20/30/40/50, GTX 16) | **[Download Alyss-Installer-NVIDIA.iso](https://github.com/5aether/alyss/releases/download/iso-nvidia/Alyss-Installer-NVIDIA.iso)** | [SHA-256](https://github.com/5aether/alyss/releases/download/iso-nvidia/Alyss-Installer-NVIDIA.iso.sha256) |
+| **Generic** (AMD, Intel and other x86_64) | **[Download Alyss-Installer-Generic.iso](https://github.com/5aether/alyss/releases/latest/download/Alyss-Installer-Generic.iso)** | [SHA-256](https://github.com/5aether/alyss/releases/latest/download/Alyss-Installer-Generic.iso.sha256) |
+| **NVIDIA** (RTX 20/30/40/50, GTX 16) | **[Download Alyss-Installer-NVIDIA.iso](https://github.com/5aether/alyss/releases/latest/download/Alyss-Installer-NVIDIA.iso)** | [SHA-256](https://github.com/5aether/alyss/releases/latest/download/Alyss-Installer-NVIDIA.iso.sha256) |
 
 The ISO is a small network installer. You need internet during the install.
 

@@ -220,11 +220,22 @@ jobs:
             echo "Release ${tag} already exists."
             exit 0
           fi
-          NOTES=$(printf 'Alyss %s is available.\n\n- Generic image: ghcr.io/%s/%s:latest\n- NVIDIA image: ghcr.io/%s/%s:latest\n\nUpdate with Alyss Update or sudo bootc upgrade.' \
+          NOTES=$(printf 'Alyss %s is available.\n\n- Generic image: ghcr.io/%s/%s:latest\n- NVIDIA image: ghcr.io/%s/%s:latest\n\nDownload the installer ISO from the release files below.\n\nUpdate with Alyss Update or sudo bootc upgrade.' \
             "${VERSION}" \
             "${IMAGE_REGISTRY}" "${IMAGE_NAME}" \
             "${IMAGE_REGISTRY}" "${NVIDIA_IMAGE_NAME}")
+          # Carry the installer ISOs over from the previous version release so
+          # every version release has the ISO files.
+          prev="$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName')"
+          iso_dir="$(mktemp -d)"
+          iso_files=()
+          if [[ -n "${prev}" && "${prev}" != "${tag}" ]] && \
+            gh release download "${prev}" --dir "${iso_dir}" --pattern 'Alyss-Installer-*.iso*'; then
+            shopt -s nullglob
+            iso_files=("${iso_dir}"/Alyss-Installer-*.iso*)
+          fi
           gh release create "${tag}" \
             --title "Alyss ${VERSION}" \
             --latest \
-            --notes "${NOTES}"
+            --notes "${NOTES}" \
+            ${iso_files[@]+"${iso_files[@]}"}

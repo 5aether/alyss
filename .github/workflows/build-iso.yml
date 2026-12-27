@@ -126,21 +126,20 @@ jobs:
           compression-level: 0
           overwrite: true
 
-      # Keep a stable direct download link for users:
-      # https://github.com/<owner>/<repo>/releases/download/iso-<variant>/<ISO>
-      - name: Publish ISO release
+      # Attach the ISO to the newest version release so users get it on the
+      # release page:
+      # https://github.com/<owner>/<repo>/releases/latest/download/<ISO>
+      - name: Publish ISO to version release
         if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          tag="iso-${{ matrix.variant }}"
-          if ! gh release view "${tag}" >/dev/null 2>&1; then
-            gh release create "${tag}" \
-              --title "Alyss Installer ISO (${{ matrix.variant }})" \
-              --notes "Light network installer. You need internet during the install. Write the ISO to a USB drive with Fedora Media Writer or dd." \
-              --prerelease \
-              --latest=false
+          tag="$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName')"
+          if [[ -z "${tag}" ]]; then
+            echo "::error::No version release found"
+            exit 1
           fi
+          echo "Uploading ISO to release ${tag}"
           gh release upload "${tag}" dist/* --clobber
