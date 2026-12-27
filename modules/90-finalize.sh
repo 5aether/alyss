@@ -50,6 +50,9 @@ done
 
 rm -rf /var/cache/dnf /var/cache/libdnf5 /var/lib/dnf /var/lib/dnf5
 rm -rf /var/log/dnf5.log* /var/log/hawkey.log*
+# xkbcomp leaves a regular file in /var. bootc lint expects only directories
+# and symlinks in /var; /var/lib/xkb is covered by tmpfiles.d.
+rm -f /var/lib/xkb/README.compiled
 # /run is a tmpfs at runtime. Remove temporary files left by package scripts.
 find /run -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
 rm -rf /var/tmp/* /tmp/*
