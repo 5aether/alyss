@@ -8,6 +8,13 @@ set -euo pipefail
 # packages. The daily build at 10:00 UTC always starts with the latest base.
 dnf5 upgrade -y --refresh
 
+# Keep only English glibc locale data. The bootc base may include the large
+# all-language package; replace it with the English-only package.
+if rpm -q glibc-all-langpacks >/dev/null 2>&1; then
+    dnf5 remove -y --no-autoremove glibc-all-langpacks
+    dnf5 install -y --setopt=install_weak_deps=false glibc-langpack-en
+fi
+
 dnf5 install -y --setopt=install_weak_deps=False \
     pipewire pipewire-utils pipewire-pulseaudio wireplumber \
     NetworkManager NetworkManager-openvpn bluez \

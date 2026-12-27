@@ -19,6 +19,15 @@ FROM --platform=linux/amd64 ghcr.io/ublue-os/akmods:ogc-45 AS akmods-ogc-common
 # Universal Blue Homebrew files and setup service.
 FROM --platform=linux/amd64 ghcr.io/ublue-os/brew:latest AS brew
 
+# Clean Fedora repository files for the NVIDIA stage. The generic image removes
+# all repositories in module 90, but the NVIDIA stage installs packages after
+# that. Collect the base repository files in one known directory.
+FROM quay.io/fedora/fedora-bootc:45 AS fedora-repos
+RUN mkdir -p /repos && \
+    for dir in /usr/share/dnf5/repos.d /etc/yum.repos.d; do \
+        if [ -d "${dir}" ]; then cp -aL "${dir}/." /repos/; fi; \
+    done
+
 # Minimal Fedora bootc base. Universal Blue retired its base-main image in
 # December 2026, so Alyss uses the official minimal image. See the README.
 FROM quay.io/fedora/fedora-bootc:45 AS build-base
@@ -112,6 +121,10 @@ RUN bootc container lint
 # signed kernel modules. This image is published as alyss-nvidia. Every other
 # package comes from the generic image.
 FROM generic AS nvidia
+
+# The generic image has no repositories. Restore clean Fedora repository files
+# for the NVIDIA package install; module 90 removes them again.
+COPY --from=fedora-repos /repos/ /usr/share/dnf5/repos.d/
 
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=cache,dst=/var/cache \

@@ -1,54 +1,55 @@
 #!/usr/bin/env bash
-# Remove build-only repositories, caches, logs and temporary files so they do
-# not stay in the image. RPM Fusion stays installed and enabled.
+# Remove package repositories, package manager state, caches, logs, docs and
+# build-only files so the final image is small and immutable.
 set -euo pipefail
 
-# Keep the RPM Fusion repositories and keys: the image uses the full codecs and
-# users can install RPM Fusion packages. Remove only the build-only
-# repositories (Skwir, Universal Blue, Copr, negativo17) and NVIDIA's
-# third-party repositories.
+# No package repositories in the final image. Updates come from the bootc
+# image. Module 12 and module 16 use repositories only during the build.
 for dir in /etc/yum.repos.d /usr/share/dnf5/repos.d; do
     if [[ -d ${dir} ]]; then
-        find "${dir}" -maxdepth 1 \( -type f -o -type l \) \
-            \( -iname '*skwir*' -o -iname '*ublue*' -o -iname '*copr*' \
-               -o -iname '*negativo*' -o -iname '*nvidia*' \) \
-            -delete
+        find -L "${dir}" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
     fi
 done
+rm -rf /etc/dnf/repos.override.d
+
+# Remove RPM Fusion and build-only repository signing keys.
 for dir in /etc/pki/rpm-gpg /usr/share/pki/rpm-gpg; do
     if [[ -d ${dir} ]]; then
         find "${dir}" -maxdepth 1 -type f \
             \( -iname '*skwir*' -o -iname '*ublue*' -o -iname '*copr*' \
-               -o -iname '*negativo*' -o -iname '*nvidia*' \) \
+               -o -iname '*negativo*' -o -iname '*nvidia*' \
+               -o -iname '*rpmfusion*' \) \
             -delete
     fi
 done
 
-# Clear repository overrides left by the NVIDIA install script, then enable
-# RPM Fusion in the final image.
-rm -rf /etc/dnf/repos.override.d
-install -d -m 0755 /etc/dnf/repos.override.d
-dnf5 config-manager setopt \
-    rpmfusion-free.enabled=1 \
-    rpmfusion-free-updates.enabled=1 \
-    rpmfusion-nonfree.enabled=1 \
-    rpmfusion-nonfree-updates.enabled=1 \
-    rpmfusion-free-tainted.enabled=1
-for repo in /usr/share/dnf5/repos.d/fedora-cisco-openh264.repo \
-    /etc/yum.repos.d/fedora-cisco-openh264.repo; do
-    if [[ -f ${repo} ]]; then
-        dnf5 config-manager setopt fedora-cisco-openh264.enabled=1
-        break
-    fi
-done
-for repo in rpmfusion-free.repo rpmfusion-nonfree.repo rpmfusion-free-tainted.repo; do
-    if [[ ! -f "/usr/share/dnf5/repos.d/${repo}" && ! -f "/etc/yum.repos.d/${repo}" ]]; then
-        echo "ERROR: RPM Fusion repository is missing: ${repo}" >&2
+# Fail the build if any repository file remains in the final image.
+for dir in /etc/yum.repos.d /usr/share/dnf5/repos.d; do
+    if compgen -G "${dir}/*" >/dev/null; then
+        echo "ERROR: repository files remain in ${dir}" >&2
         exit 1
     fi
 done
 
-rm -rf /var/cache/dnf /var/cache/libdnf5 /var/lib/dnf /var/lib/dnf5
+# Remove documentation, translations, locale sources and other build-only data.
+rm -rf /usr/share/doc /usr/share/man /usr/share/info /usr/share/gtk-doc \
+    /usr/share/help /usr/share/ri /usr/share/devhelp \
+    /usr/share/git-gui /usr/share/gitk \
+    /usr/share/i18n/locales /usr/share/i18n/charmaps \
+    /usr/share/test /usr/share/tests /usr/share/debug \
+    /usr/lib/debug /usr/src
+find /usr/share/locale -mindepth 1 -maxdepth 1 ! -name 'en*' \
+    -exec rm -rf {} + 2>/dev/null || true
+
+# Remove Python bytecode caches.
+find /usr/lib /usr/lib64 /usr/share -type d -name __pycache__ \
+    -prune -exec rm -rf {} + 2>/dev/null || true
+find /usr/lib /usr/lib64 /usr/share -type f -name '*.py[co]' \
+    -delete 2>/dev/null || true
+
+# Remove package manager caches and logs.
+rm -rf /var/cache/dnf /var/cache/libdnf5 /var/cache/man \
+    /var/cache/fontconfig /var/cache/ldconfig /var/lib/dnf /var/lib/dnf5
 rm -rf /var/log/dnf5.log* /var/log/hawkey.log*
 # xkbcomp leaves a regular file in /var. bootc lint expects only directories
 # and symlinks in /var; /var/lib/xkb is covered by tmpfiles.d.

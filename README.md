@@ -28,9 +28,10 @@ What is already included in the base:
 
 Trade-offs compared with other options:
 
-- RPM Fusion Free and Nonfree are enabled in the final image. The build uses
-  them for Steam, `libdvdcss` and the full codecs and keeps the repository files
-  and signing keys, so users can install RPM Fusion packages later.
+- RPM Fusion Free and Nonfree are used only during the build. The build uses
+  them for Steam, `libdvdcss` and the full codecs, then `90-finalize.sh` removes
+  all package repositories from the final image. Updates come from the bootc
+  image.
 - `bootc-fetch-apply-updates.timer` is masked. New images are built every day
   at 10:00 UTC and the user installs them with `alyss-update` or `bootc upgrade`.
   Rollback is handled by bootc as usual.
@@ -53,8 +54,8 @@ Alyss publishes two signed x86_64 images:
 
 The generic image is built first, so the NVIDIA image gets every generic package,
 tool and config file from it. Both images have the same desktop, gaming tools,
-codecs and `ujust` commands. Disk images from `build-disk.yml` use the generic
-image.
+codecs and `ujust` commands. The installer ISO workflow builds one network
+installer ISO for each image.
 
 ## Repository layout
 
@@ -73,7 +74,7 @@ modules/                       Build modules, each with one responsibility
   30-mandara.sh                Latest Mandara release RPM, checked and verified at build time
   35-homebrew.sh               Homebrew dependencies and setup service from Universal Blue
   40-integrations.sh           System files, login manager, services, user defaults
-  90-finalize.sh               Remove build-only repositories, caches and logs (keeps RPM Fusion)
+  90-finalize.sh               Remove all repositories, docs, translations, caches and logs
 src/handbrake/handbrake.c      Handbrake USB bridge source, built in a throwaway stage
 src/branding/                  Source JPG logos (Alyss, AlyssAlt, AlyssDots, AlyssLinux, AlyssMinimal)
 files/                         Files copied into the image root (/)
@@ -106,9 +107,9 @@ files/                         Files copied into the image root (/)
   usr/lib/tmpfiles.d/mandara.conf
   usr/share/alyss/fastfetch-logo.txt
 disk/disk.toml                 bootc-image-builder disk image config
-installer/Containerfile        Anaconda live installer environment for the network ISO
+installer/Containerfile        Anaconda live installer environment for the network ISOs
 Justfile                       Local build, rechunk, VM/network ISO and lint recipes
-.github/workflows/             Image, disk image and installer ISO builds
+.github/workflows/             Image and installer ISO builds
 ```
 
 ### How the modules are organised
@@ -147,10 +148,10 @@ with a bind-mounted build context. A module only touches its own concern:
   `flatpak-preinstall.service` for Bazaar and `handbrake.service`), removal of
   other app stores, masking of `bootc-fetch-apply-updates.timer` and the
   per-user defaults generated with `mandara setup`.
-- **90-finalize**: removes the build-only package repositories (Skwir,
-  Universal Blue, Copr, negativo17 and NVIDIA's third-party repositories),
-  package manager caches, logs, temporary files and `/boot` state. It keeps
-  RPM Fusion and turns it back on after the NVIDIA script.
+- **90-finalize**: removes every package repository and RPM Fusion signing
+  key, then removes package manager caches, logs, documentation, man pages,
+  translations, Python bytecode, temporary files and `/boot` state. The final
+  image has no package repositories.
 
 ### Updates and alyss-update
 
@@ -181,9 +182,10 @@ terminal and Niri opens it with `Mod+T`.
 ## Codecs and RPM Fusion
 
 `modules/12-codecs.sh` installs the RPM Fusion Free and Nonfree release
-packages and the Free tainted repository. RPM Fusion stays in the final image.
-The script replaces Fedora's restricted codec libraries with the full RPM
-Fusion builds and installs all codecs:
+packages and the Free tainted repository for the build. Module 90 removes all
+package repositories from the final image. The script replaces Fedora's
+restricted codec libraries with the full RPM Fusion builds and installs all
+codecs:
 
 - `ffmpeg` with `libx264` and `libx265` (replaces the `ffmpeg-free` and
   `libav*-free` libraries with `--allowerasing`).
@@ -512,9 +514,8 @@ To move to Fedora 46, change the `FROM` tag in the `Containerfile` to
 the new base, so `os-release`, release files, boot menu, console banner and
 fastfetch all become `Alyss 46` with no other edits.
 
-Internal Fedora package metadata (`rpm -q fedora-release-*`) and Fedora package
-repositories still use the Fedora name for compatibility; they are not
-user-facing branding.
+Internal Fedora package metadata (`rpm -q fedora-release-*`) still uses the
+Fedora name for compatibility; it is not user-facing branding.
 
 ## Niri
 
@@ -582,21 +583,24 @@ the `SIGNING_SECRET` repository secret):
 - `ghcr.io/<owner>/alyss`
 - `ghcr.io/<owner>/alyss-nvidia`
 
-GitHub Actions builds the qcow2 image in `build-disk.yml` from the generic
-image. The light network installer ISO is built by `build-iso.yml` only when
+GitHub Actions builds a network installer ISO for each image in
+`build-iso.yml`: `Alyss-Installer-Generic.iso` for the generic image and
+`Alyss-Installer-NVIDIA.iso` for the NVIDIA image. The workflow runs only when
 `installer/**` or that workflow changes; it is not rebuilt on image builds.
 
-The installer ISO uses `image-builder-cli` (`ghcr.io/osbuild/image-builder-cli`)
+Both installer ISOs use `image-builder-cli` (`ghcr.io/osbuild/image-builder-cli`)
 with the `generic-iso` type and the installer container in
-`installer/Containerfile`. The ISO does not contain the Alyss image. Anaconda
+`installer/Containerfile`. The ISOs do not contain the Alyss image. Anaconda
 runs `bootc --source-imgref registry:ghcr.io/<owner>/alyss:latest
---target-imgref ghcr.io/<owner>/alyss:latest`, so the ISO fetches the current
-generic image from GHCR at install time and the installed system tracks that
-image for updates. The same ISO can be used after the image is updated. Rebuild
-it only when the installer files change. The workflow runs on pushes and pull
-requests that change `installer/**` or `.github/workflows/build-iso.yml`, and on
-manual dispatch. It uploads `Alyss-Installer.iso` and its SHA-256 sum as the
-`alyss-installer-iso` artifact.
+--target-imgref ghcr.io/<owner>/alyss:latest` for the generic ISO, and the same
+commands with `ghcr.io/<owner>/alyss-nvidia:latest` for the NVIDIA ISO. Each ISO
+fetches the matching current image from GHCR at install time and the installed
+system tracks that image for updates. The same ISOs can be used after the
+images are updated. Rebuild them only when the installer files change. The
+workflow runs on pushes and pull requests that change `installer/**` or
+`.github/workflows/build-iso.yml`, and on manual dispatch. It uploads each ISO
+and its SHA-256 sum as `alyss-installer-iso-generic` and
+`alyss-installer-iso-nvidia`.
 
 The NVIDIA modules themselves are signed with Universal Blue's Secure Boot key,
 not a self-signed key. The build checks all five modules against that key and
