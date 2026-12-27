@@ -64,31 +64,37 @@ Containerfile                  Modular image build (one RUN layer per module)
 image.env                      Image name, description and build defaults
 modules/                       Build modules, each with one responsibility
   05-branding.sh               Alyss identity and logo, version derived from the Fedora base
-  10-system.sh                 Base upgrade, audio, network, drives, SMB/NFS, Bluetooth, power, keyring, FUSE, Flatpak, fonts, tools
+  10-system.sh                 Base upgrade, audio, network, drives, SMB/NFS, Bluetooth, power, FUSE, Flatpak, fonts, tools
+  11-plymouth.sh               Plymouth boot splash with the AlyssLinux logo
   12-codecs.sh                 RPM Fusion, full ffmpeg, GStreamer plugins and all codecs
+  13-distrobox.sh              Distrobox, Podman and Skopeo
+  14-disk-tools.sh             GParted and GNOME Disks
   15-ogc-kernel.sh             Universal Blue signed OGC kernel
   16-nvidia.sh                 Universal Blue signed NVIDIA open driver (NVIDIA image only)
+  18-keyrings.sh               GNOME Keyring, libsecret and Seahorse
   20-niri.sh                   Niri, Wayland stack, portals, kitty and tools
   22-gaming.sh                 Steam, GameMode, MangoHud, Gamescope, GPU firmware, microcode
-  25-skwir.sh                  Skwir file manager and its drive/network backends from its Fedora repository
+  25-skwir.sh                  Skwir file manager with all helpers and drive/network backends
   30-mandara.sh                Latest Mandara release RPM, checked and verified at build time
   35-homebrew.sh               Homebrew dependencies and setup service from Universal Blue
   40-integrations.sh           System files, login manager, services, user defaults
   90-finalize.sh               Remove all repositories, docs, translations, caches and logs
 src/handbrake/handbrake.c      Handbrake USB bridge source, built in a throwaway stage
-src/branding/                  Source JPG logos (Alyss, AlyssAlt, AlyssDots, AlyssLinux, AlyssMinimal)
+src/branding/                  Source PNG logos with transparent background (Alyss, AlyssAlt, AlyssDots, AlyssLinux, AlyssMinimal)
 files/                         Files copied into the image root (/)
-  usr/bin/alyss-update         Update TUI: system image, Flatpak apps and Homebrew apps
+  usr/bin/alyss-update         Update TUI: system image, Flatpak apps and Homebrew apps (responsive, GTK4 accent)
   usr/share/applications/alyss-update.desktop  Alyss Update desktop entry (opens in kitty)
   usr/share/icons/hicolor/     Lossless PNG Alyss icons in all sizes (apps/alyss*.png)
   usr/share/pixmaps/           256 px PNG icons and distributor-logo.png
   etc/niri/config.kdl          Default Niri configuration
   etc/skel/.config/niri/       Per-user Niri config that includes Mandara's drop-in
+  etc/xdg/kitty/kitty.conf     Default kitty config shared by all users
+  etc/xdg/kitty/themes/mandara.conf  Mandara Corniche palette for kitty
   etc/greetd/config.toml       greetd runs Mandara Login (in cage)
   etc/mandara/greeter.toml     Mandara Login defaults
   etc/xdg-desktop-portal/niri-portals.conf  Portal priority for Niri and Skwir
   etc/xdg/mimeapps.list        Skwir as the default folder handler
-  etc/fastfetch/config.jsonc   fastfetch config with the Alyss logo
+  etc/fastfetch/config.jsonc   fastfetch config with the Alyss logo and Mandara palette colors
   etc/systemd/system/greetd.service.d/50-mandara-console.conf
   usr/bin/ujust                Run the installed ujust recipes
   usr/libexec/eac/check-anticheat.sh  Easy Anti-Cheat readiness checks
@@ -97,6 +103,8 @@ files/                         Files copied into the image root (/)
   usr/lib/udev/rules.d/70-handbrake.rules  Handbrake joystick access rule
   usr/lib/modules-load.d/uinput.conf  Load uinput at boot
   usr/lib/bootc/kargs.d/10-fortnite-eac.toml  Easy Anti-Cheat kernel arguments
+  usr/lib/bootc/kargs.d/20-plymouth.toml  Boot splash kernel arguments
+  usr/share/plymouth/themes/alyss/  Alyss Plymouth theme and logo
   usr/share/ublue-os/justfile  ujust recipe imports
   usr/share/ublue-os/just/10-eac.just  ujust EAC recipes
   usr/share/ublue-os/just/20-gaming.just  ujust gaming recipes
@@ -104,10 +112,11 @@ files/                         Files copied into the image root (/)
   usr/share/flatpak/remotes.d/flathub.flatpakrepo  Flathub system remote
   usr/share/flatpak/preinstall.d/bazaar.preinstall  Bazaar preinstall list
   usr/share/flatpak/preinstall.d/flatseal.preinstall  Flatseal preinstall list
-  usr/libexec/alyss/flatpak-preinstall  First-boot Bazaar and Flatseal install helper with online retry
-  usr/lib/systemd/system/flatpak-preinstall.service  First-boot Bazaar install service
+  usr/share/flatpak/preinstall.d/distroshelf.preinstall  DistroShelf preinstall list
+  usr/libexec/alyss/flatpak-preinstall  First-boot Bazaar, Flatseal and DistroShelf install helper with online retry
+  usr/lib/systemd/system/flatpak-preinstall.service  First-boot Flatpak preinstall service
   usr/lib/tmpfiles.d/mandara.conf
-  usr/share/alyss/fastfetch-logo.txt
+  usr/share/alyss/fastfetch-logo.txt  Alyss ASCII art for fastfetch
 disk/disk.toml                 bootc-image-builder disk image config
 installer/Containerfile        Anaconda live installer environment for the network ISOs
 Justfile                       Local build, rechunk, VM/network ISO and lint recipes
@@ -131,7 +140,16 @@ with a bind-mounted build context. A module only touches its own concern:
   `fuse-libs`, `fuse3`, `fuse3-libs`) so AppImages run for all users, `flatpak`
   for Flathub applications, Python for the game setup scripts, `usbutils` and
   `libusb1` for the Handbrake bridge, and `just` for `ujust`. The build fails if
-  a drive or network package or command is missing.
+  a drive or network package or command is missing. Keyring packages are in
+  module 18.
+- **11-plymouth**: installs Plymouth with the Fedora spinner theme and an Alyss
+  theme whose logo below the spinner is `src/branding/AlyssLinux.png`. It sets
+  `Theme=alyss`, adds the dracut Plymouth module and checks the theme files. The
+  initramfs with Plymouth is built later in module 15.
+- **13-distrobox**: installs `distrobox`, `podman` and `skopeo` and checks them
+  for every user. DistroShelf uses these host tools.
+- **14-disk-tools**: installs `gparted` and `gnome-disk-utility` and checks both
+  commands.
 - **12-codecs**: installs RPM Fusion Free and Nonfree (and the Free tainted
   repository), replaces the restricted codec packages with the full RPM Fusion
   builds and installs all codecs. See the codecs section below.
@@ -143,21 +161,26 @@ with a bind-mounted build context. A module only touches its own concern:
   the NVIDIA image, rebuilds the initramfs and checks all five module
   signatures. In the generic image it does nothing and fails if NVIDIA modules
   are present.
+- **18-keyrings**: installs `gnome-keyring`, `gnome-keyring-pam`, `libsecret`
+  and `seahorse` and checks them. Skwir, the portals and other apps share this
+  keyring, and Seahorse manages it.
 - **20-niri**: the compositor and its Wayland/portal dependencies.
 - **22-gaming**: native Steam, GameMode, MangoHud, Gamescope, GPU firmware and
   CPU microcode. It enables GameMode's user service.
-- **25-skwir**: installs Skwir from its Fedora repository with its GVfs and
-  remote backends, checks its files and helpers and removes other file managers.
-  Skwir is the only file manager.
+- **25-skwir**: installs `skwir-full` from Skwir's Fedora repository with its
+  GVfs and remote backends, checks its files, helpers and drive/network tools,
+  enables Avahi for nearby servers and removes other file managers. Skwir is the
+  only file manager.
 - **30-mandara**: checks GitHub for the latest Mandara release, verifies the
   RPM with the release's `SHA256SUMS` and installs it. No version is pinned.
 - **35-homebrew**: copies Homebrew from Universal Blue's `ublue-os/brew`
   image, installs the packages Homebrew needs, enables the setup service and
   masks the automatic update timers.
 - **40-integrations**: declarative files, login manager, services (including
-  `flatpak-preinstall.service` for Bazaar and Flatseal and `handbrake.service`),
-  removal of other app stores, masking of `bootc-fetch-apply-updates.timer` and
-  the per-user defaults generated with `mandara setup`.
+  `flatpak-preinstall.service` for Bazaar, Flatseal and DistroShelf and
+  `handbrake.service`), removal of other app stores, masking of
+  `bootc-fetch-apply-updates.timer` and the per-user defaults generated with
+  `mandara setup`.
 - **90-finalize**: removes every package repository and RPM Fusion signing
   key, then removes package manager caches, logs, documentation, man pages,
   translations, Python bytecode, temporary files and `/boot` state. The final
@@ -184,6 +207,9 @@ when to update:
 - `alyss-update --yes` updates all sources without the menu and
   `alyss-update --list` shows the sources. Run it as your normal user; it asks
   for sudo when needed.
+- The menu follows the terminal size, including when the window is resized. It
+  takes its accent color from the GTK4 portal setting
+  (`org.freedesktop.appearance accent-color`), so it follows Mandara Shell.
 - `bootc upgrade` updates only the system image.
 
 After a system image update, reboot to start the new image. Kitty is the only
@@ -223,7 +249,7 @@ easy to inspect; it does not make OCI layers separately updatable. Use
 `just rechunk` (chunkah) to split the published image into smaller layers for
 better resumability, as in the build workflow.
 
-## Flatpak, Flathub, Bazaar and Flatseal
+## Flatpak, Flathub, Bazaar, Flatseal and DistroShelf
 
 Alyss installs `flatpak` in `modules/10-system.sh`. Flathub is preconfigured as
 a system-wide remote by `/usr/share/flatpak/remotes.d/flathub.flatpakrepo`
@@ -236,19 +262,21 @@ flatpak remotes --system
 ```
 
 **Bazaar** (`io.github.kolunmi.Bazaar`) is the only app store. **Flatseal**
-(`com.github.tchx84.Flatseal`) is the Flatpak permissions manager. Both are
-Flatpak applications, so they are not baked into the read-only image. On first
-boot, `flatpak-preinstall.service` runs
+(`com.github.tchx84.Flatseal`) is the Flatpak permissions manager.
+**DistroShelf** (`com.ranfdev.DistroShelf`) is the graphical manager for
+Distrobox containers. All three are Flatpak applications, so they are not baked
+into the read-only image. On first boot, `flatpak-preinstall.service` runs
 `/usr/libexec/alyss/flatpak-preinstall`. The helper waits until Flathub is
 reachable, repairs the Flathub system remote if needed, and runs `flatpak
 preinstall -y` until every requested app is installed. That includes an
 offline first boot: the service retries in the background and does not block
 boot. Flatpak records each app's preinstalled state, so if the user later
-removes Bazaar or Flatseal, the helper does not install it again. The files
-`/usr/share/flatpak/preinstall.d/bazaar.preinstall` and
-`/usr/share/flatpak/preinstall.d/flatseal.preinstall` tell Flatpak to install
-Bazaar and Flatseal from Flathub for all users. Keep these files: removing one
-makes `flatpak preinstall` uninstall that app. Fedora's Flatpak remote service
+removes Bazaar, Flatseal or DistroShelf, the helper does not install it again.
+The files `/usr/share/flatpak/preinstall.d/bazaar.preinstall`,
+`/usr/share/flatpak/preinstall.d/flatseal.preinstall` and
+`/usr/share/flatpak/preinstall.d/distroshelf.preinstall` tell Flatpak to install
+these apps from Flathub for all users. Keep these files: removing one makes
+`flatpak preinstall` uninstall that app. Fedora's Flatpak remote service
 (`flatpak-add-fedora-repos.service`) is disabled and masked, so Flathub is the
 only remote. Other app-store packages (`gnome-software`, `gnome-packagekit`,
 `plasma-discover`, `dnfdragora`, `apper`, `pamac`) are removed if present, and
@@ -265,21 +293,24 @@ packages and no Flathub remote.
 
 Skwir is installed from its Fedora repository as a binary RPM. The build runs
 `dnf install https://skwir.org/rpm/fedora/own/skwir-repository.rpm` and then
-`dnf install skwir` together with its drive and network packages. The
+`dnf install skwir-full` together with its drive and network packages. The
 repository index and packages are GPG-checked. Skwir is the only file manager:
 `modules/25-skwir.sh` removes other file manager packages if they are present
 and fails the build if any remain. `/etc/xdg/mimeapps.list` makes Skwir the
 default handler for folders.
 
-Skwir uses GVfs and the Samba/CIFS/NFS tools for network locations, phones,
-cameras and Apple devices. The image installs and checks these packages:
-`gvfs`, `gvfs-fuse`, `gvfs-smb`, `gvfs-nfs`, `gvfs-mtp`, `gvfs-gphoto2`,
-`gvfs-afc`, `fuse-sshfs`, `rsync`, `rclone`, `avahi`, `wsdd`, `samba`,
-`samba-client` and `cifs-utils`. Fedora 45 does not ship `gvfs-afp` or
-`gvfs-archive`, so those two backends are not available. Samba's server package
-is installed; `smb.service` is not enabled by default. Local mounts appear in
-Skwir's sidebar at `/`, `/home`, `/boot`, `/run/media`, `/media` and `/mnt`;
-mounts at other paths are not shown by Skwir 0.11.0.
+Skwir uses GVfs, udisks2 and the Samba/CIFS/NFS tools for drives, network
+locations, phones, cameras and Apple devices. The image installs and checks
+these packages: `skwir-full`, `gvfs`, `gvfs-client`, `gvfs-fuse`, `gvfs-smb`,
+`gvfs-nfs`, `gvfs-mtp`, `gvfs-gphoto2`, `gvfs-afc`, `udisks2`, `fuse-sshfs`,
+`rsync`, `rclone`, `fuse3`, `avahi`, `wsdd`, `samba`, `samba-client` and
+`cifs-utils`. The build checks the GVfs helpers, including the udisks2 volume
+monitor that lists mounted and unmounted drives, and the command-line tools.
+`avahi-daemon.service` is enabled for nearby servers. Fedora 45 does not ship
+`gvfs-afp` or `gvfs-archive`, so those two backends are not available. Samba's
+server package is installed; `smb.service` is not enabled by default. Local
+mounts appear in Skwir's sidebar at `/`, `/home`, `/boot`, `/run/media`,
+`/media` and `/mnt`; mounts at other paths are not shown by Skwir 0.11.0.
 
 Skwir ships `skwir.portal`, a FileChooser backend for open and save dialogs,
 including downloads. `/etc/xdg-desktop-portal/niri-portals.conf` sets the
@@ -525,18 +556,21 @@ deployment's `/usr/lib/os-release` (plus the deployment version and index), so
 new deployments show `Alyss <version>` in the boot loader. The UEFI firmware
 entry created by bootupd uses the system-release identity as well.
 
-The source images are in `src/branding/` (`Alyss.jpg`, `AlyssAlt.jpg`,
-`AlyssDots.jpg`, `AlyssLinux.jpg`, `AlyssMinimal.jpg`). They are converted to
-lossless PNGs in all icon sizes under `/usr/share/icons/hicolor/<size>/apps/` as
-`alyss.png`, `alyss-alt.png`, `alyss-dots.png`, `alyss-linux.png` and
-`alyss-minimal.png`, with 256 px copies in `/usr/share/pixmaps/`.
-`distributor-logo.png` points to `alyss-linux.png`. `LOGO=alyss-linux` in
-`/usr/lib/os-release` makes the desktop About page show the Alyss Linux logo,
-and the `Alyss Update` desktop entry uses the `alyss-alt` icon.
+The source images are in `src/branding/` (`Alyss.png`, `AlyssAlt.png`,
+`AlyssDots.png`, `AlyssLinux.png`, `AlyssMinimal.png`). They are PNG images
+with a transparent background, so they are never converted to JPEG. They are
+scaled and centered with their transparency preserved into all icon sizes under
+`/usr/share/icons/hicolor/<size>/apps/` as `alyss.png`, `alyss-alt.png`,
+`alyss-dots.png`, `alyss-linux.png` and `alyss-minimal.png`, with 256 px copies
+in `/usr/share/pixmaps/`. `distributor-logo.png` points to `alyss-linux.png`.
+`LOGO=alyss-linux` in `/usr/lib/os-release` makes the desktop About page show
+the Alyss Linux logo. The `Alyss Update` desktop entry uses the `alyss-alt`
+icon, which comes from the new `AlyssAlt.png`.
 
 `fastfetch` is installed with a system config (`/etc/fastfetch/config.jsonc`)
-that uses the Alyss ASCII logo. Its OS line reads `Alyss <version>` from
-`/etc/os-release`.
+that uses the Alyss ASCII art from `Alyss.txt` (installed as
+`/usr/share/alyss/fastfetch-logo.txt`) and the Mandara palette colors. Its OS
+line reads `Alyss <version>` from `/etc/os-release`.
 
 To move to Fedora 46, change the `FROM` tag in the `Containerfile` to
 `quay.io/fedora/fedora-bootc:46`. The branding module reads `VERSION_ID` from
@@ -592,6 +626,25 @@ Login and session:
 Required runtime packages used by Mandara are split between `modules/10-system.sh`
 (services, keyring, fonts, audio, network, Bluetooth) and `modules/20-niri.sh`
 (Vulkan/OpenGL, portals, Wayland stack). No build-only dependencies are present.
+
+## Kitty, Plymouth, keyrings and extra tools
+
+- **Kitty**: `/etc/xdg/kitty/kitty.conf` is the default config for every user.
+  It includes `/etc/xdg/kitty/themes/mandara.conf`, the Mandara Corniche color
+  palette, so the terminal matches Mandara Shell.
+- **Plymouth**: module 11 installs Plymouth with the Fedora spinner animation
+  and the `alyss` theme. The watermark below the spinner is
+  `src/branding/AlyssLinux.png`. `/etc/plymouth/plymouthd.conf` selects the
+  theme, `/usr/lib/dracut/dracut.conf.d/90-alyss-plymouth.conf` adds Plymouth to
+  the initramfs, and `/usr/lib/bootc/kargs.d/20-plymouth.toml` sets `rhgb` and
+  `quiet`.
+- **GNOME Keyring and Seahorse**: module 18 installs `gnome-keyring`,
+  `gnome-keyring-pam`, `libsecret` and `seahorse`. Skwir, the portals and other
+  apps share the keyring, and Seahorse manages it as a system package.
+- **Distrobox and DistroShelf**: module 13 installs `distrobox`, `podman` and
+  `skopeo`. DistroShelf is preinstalled from Flathub on first boot and uses the
+  host Distrobox and Podman tools.
+- **Disk tools**: module 14 installs GParted and GNOME Disks for every user.
 
 ## Build and usage
 
