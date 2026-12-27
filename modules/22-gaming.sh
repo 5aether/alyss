@@ -36,8 +36,17 @@ printf '%s  %s\n' "${pt_sha256}" "${pt_tar}" | sha256sum -c -
 tar -xzf "${pt_tar}" -C /tmp
 site_dir="$(python3 -c 'import os, protontricks; print(os.path.dirname(protontricks.__file__))')"
 cp -a "${pt_dir}/src/protontricks/." "${site_dir}/"
+# The sdist files are owned by an unknown user and have no world read or
+# execute permission (750/640). Make them readable for every user.
+chown -R root:root "${site_dir}"
+chmod -R u=rwX,go=rX "${site_dir}"
 find "${site_dir}" -name '__pycache__' -type d -prune -exec rm -rf {} +
 installed_pt="$(python3 -c 'import protontricks; print(protontricks.__version__)')"
+# Check the import as an unprivileged user, since root reads any file.
+setpriv --reuid=1000 --regid=1000 --clear-groups python3 -c 'import protontricks.cli.main' || {
+    echo "ERROR: protontricks is not readable for a normal user" >&2
+    exit 1
+}
 if [[ "${installed_pt}" != "${pt_version}" ]]; then
     echo "ERROR: installed protontricks ${installed_pt}, expected ${pt_version}" >&2
     exit 1
