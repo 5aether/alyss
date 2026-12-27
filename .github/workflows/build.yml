@@ -91,7 +91,7 @@ jobs:
             ghcr.io/ublue-os/akmods:ogc-45 \
             ghcr.io/ublue-os/brew:latest; do
             cosign verify \
-              --key https://raw.githubusercontent.com/ublue-os/main/main/cosign.pub \
+              --key "${GITHUB_WORKSPACE}/ublue-cosign.pub" \
               "${image}"
           done
 
@@ -226,4 +226,5 @@ jobs:
             "${IMAGE_REGISTRY}" "${NVIDIA_IMAGE_NAME}")
           gh release create "${tag}" \
             --title "Alyss ${VERSION}" \
+            --latest \
             --notes "${NOTES}"
