@@ -48,11 +48,33 @@ if [[ ! -d /usr/lib/locale/en_US.utf8 ]]; then
     exit 1
 fi
 
-# Remove Python bytecode caches.
+# Remove Python bytecode caches. Keep bytecode that has no .py source:
+# Fedora ships some encodings (for example cp437) as .pyc files only, and
+# zipfile needs cp437 to read ZIP files. Deleting those breaks Python.
+while IFS= read -r -d '' f; do
+    case "$f" in
+        */__pycache__/*)
+            base=${f##*/}
+            mod=${base%%.*}
+            parent=${f%/__pycache__/*}
+            [[ -f "$parent/$mod.py" ]] || continue
+            ;;
+        *)
+            [[ -f "${f%.*}.py" ]] || continue
+            ;;
+    esac
+    rm -f "$f"
+    continue
+done < <(find /usr/lib /usr/lib64 /usr/share -type f \
+    \( -name '*.pyc' -o -name '*.pyo' \) -print0 2>/dev/null)
 find /usr/lib /usr/lib64 /usr/share -type d -name __pycache__ \
-    -prune -exec rm -rf {} + 2>/dev/null || true
-find /usr/lib /usr/lib64 /usr/share -type f -name '*.py[co]' \
-    -delete 2>/dev/null || true
+    -empty -delete 2>/dev/null || true
+
+# Fail the build if Python lost its legacy encodings (zipfile needs cp437).
+if ! python3 -c 'import encodings.cp437, encodings.cp1252' >/dev/null 2>&1; then
+    echo "ERROR: Python legacy encodings are missing" >&2
+    exit 1
+fi
 
 # Remove package manager caches and logs.
 rm -rf /var/cache/dnf /var/cache/libdnf5 /var/cache/man \

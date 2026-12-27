@@ -226,7 +226,13 @@ for a in d.get("assets", []):
     download "$url" "$zip" || fail "Could not download Content Manager."
     if ! python3 - "$zip" "$new" <<'PY'
 import sys, zipfile
-z = zipfile.ZipFile(sys.argv[1])
+try:
+    import codecs
+    codecs.lookup("cp437")
+    enc = None
+except LookupError:
+    enc = "latin_1"
+z = zipfile.ZipFile(sys.argv[1], metadata_encoding=enc)
 for n in z.namelist():
     if n.replace("\\", "/").rstrip("/").split("/")[-1].lower() == "content manager.exe":
         open(sys.argv[2], "wb").write(z.read(n))
@@ -259,7 +265,13 @@ install_csp() {
     if ! python3 - "$zip" "$GAME" <<'PY'
 import os, shutil, sys, zipfile
 zpath, game = sys.argv[1], sys.argv[2]
-with zipfile.ZipFile(zpath) as z:
+try:
+    import codecs
+    codecs.lookup("cp437")
+    enc = None
+except LookupError:
+    enc = "latin_1"
+with zipfile.ZipFile(zpath, metadata_encoding=enc) as z:
     names = z.namelist()
     if "dwrite.dll" not in names:
         sys.exit(1)

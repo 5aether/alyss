@@ -117,9 +117,20 @@ def download(url, dest):
     return os.path.getsize(dest)
 
 
+def open_zip(path):
+    """Open a ZIP file even when Python has no cp437 codec."""
+    try:
+        import codecs
+        codecs.lookup("cp437")
+        enc = None
+    except LookupError:
+        enc = "latin_1"
+    return zipfile.ZipFile(path, metadata_encoding=enc)
+
+
 def extract_zip(zpath, dest):
     """Extract files of the zip into dest, replacing old ones atomically."""
-    with zipfile.ZipFile(zpath) as z:
+    with open_zip(zpath) as z:
         for zi in z.infolist():
             if zi.is_dir():
                 continue
