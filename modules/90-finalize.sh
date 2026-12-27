@@ -39,7 +39,14 @@ rm -rf /usr/share/doc /usr/share/man /usr/share/info /usr/share/gtk-doc \
     /usr/share/test /usr/share/tests /usr/share/debug \
     /usr/lib/debug /usr/src
 find /usr/share/locale -mindepth 1 -maxdepth 1 ! -name 'en*' \
-    -exec rm -rf {} + 2>/dev/null || true
+    ! -name 'locale.alias' -exec rm -rf {} + 2>/dev/null || true
+
+# The shell and user session use en_US.UTF-8. Fail if its compiled locale is
+# missing so the image cannot boot into locale warnings.
+if [[ ! -d /usr/lib/locale/en_US.utf8 ]]; then
+    echo "ERROR: en_US.UTF-8 locale is missing" >&2
+    exit 1
+fi
 
 # Remove Python bytecode caches.
 find /usr/lib /usr/lib64 /usr/share -type d -name __pycache__ \
