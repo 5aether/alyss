@@ -55,14 +55,21 @@ find_game() {
     done < <(awk -F'"' '$2 == "path" {print $4}' "$STEAM/steamapps/libraryfolders.vdf" 2>/dev/null)
 }
 
-# Sets TOOL and PROTON. Alyss pins GE-Proton 11-19, so every program in the
-# prefix shares one wineserver and the wintrust fix stays active. When that
-# build is missing, fall back to the Proton build that last ran the prefix.
+# Sets TOOL and PROTON. Alyss uses the newest installed GE-Proton release, so
+# every program in the prefix shares one wineserver and the wintrust fix stays
+# active. When no GE-Proton build is installed, fall back to the Proton build
+# that last ran the prefix.
 # Line 2 of config_info is that build's font folder. GE-Proton up to 11-3 also
 # wrote its name to the version file; from 11-12 on that file holds a version
 # number instead.
 find_proton() {
-    TOOL="$STEAM/compatibilitytools.d/GE-Proton11-19"
+    local latest
+    TOOL=""
+    latest=$(find "$STEAM/compatibilitytools.d" -mindepth 1 -maxdepth 1 -type d \
+        -name 'GE-Proton*' -printf '%f\n' 2>/dev/null | sort -V | tail -1 || true)
+    if [ -n "$latest" ]; then
+        TOOL="$STEAM/compatibilitytools.d/$latest"
+    fi
     if [ ! -x "$TOOL/proton" ]; then
         TOOL=$(sed -n '2s|/files/share/fonts/$||p' "$COMPAT/config_info" 2>/dev/null)
         [ -x "$TOOL/proton" ] || TOOL="$STEAM/compatibilitytools.d/$(cat "$COMPAT/version" 2>/dev/null)"

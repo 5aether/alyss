@@ -19,8 +19,12 @@ if [[ ! -f /usr/share/homebrew.tar.zst ]]; then
     exit 1
 fi
 
-# brew-setup unpacks Homebrew on first boot. The timers update and upgrade it.
-for unit in brew-setup.service brew-update.timer brew-upgrade.timer; do
-    systemctl preset "${unit}"
-    systemctl is-enabled "${unit}" >/dev/null
+# brew-setup unpacks Homebrew on first boot. The update timers stay masked:
+# alyss-update runs brew update and brew upgrade when the user asks.
+systemctl preset brew-setup.service
+systemctl is-enabled brew-setup.service >/dev/null
+for unit in brew-update.timer brew-upgrade.timer; do
+    if [[ -e "/usr/lib/systemd/system/${unit}" || -e "/etc/systemd/system/${unit}" ]]; then
+        systemctl mask "${unit}"
+    fi
 done

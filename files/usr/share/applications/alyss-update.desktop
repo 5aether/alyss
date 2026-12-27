@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Alyss Update
+Comment=Update all of your system in a second.
+Exec=kitty alyss-update
+Icon=alyss-alt
+Terminal=false
+Categories=System;
+Keywords=update;upgrade;system;alyss;
+StartupNotify=true

@@ -1,7 +1,8 @@
 # shellcheck shell=bash
 # Helpers shared by the gaming setup commands. Sourced, not run.
 NO_HESI_DIR=/usr/share/alyss/nohesi
-PROTON_PIN=GE-Proton11-19
+# The newest installed GE-Proton release is used. install_geproton asks GitHub
+# for the latest release and installs it when it is not there yet.
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/alyss-gaming"
 
 # shellcheck source=/dev/null
@@ -26,8 +27,19 @@ find_game_or_fail() {
     find_game
 }
 
-use_pinned_proton() {
-    TOOL="$STEAM/compatibilitytools.d/$PROTON_PIN"
+latest_geproton_tag() {
+    local url tag
+    url=$(curl -fsSL --max-time 30 -o /dev/null -w '%{url_effective}' \
+        "https://github.com/GloriousEggroll/proton-ge-custom/releases/latest" 2>/dev/null || true)
+    tag="${url##*/}"
+    if [[ -z $tag || $tag == "latest" || ! $tag =~ ^GE-Proton[0-9A-Za-z._-]+$ ]]; then
+        return 1
+    fi
+    printf '%s\n' "$tag"
+}
+
+use_proton() {
+    TOOL="$STEAM/compatibilitytools.d/$PROTON_TOOL"
     PROTON="$TOOL/proton"
 }
 
@@ -46,49 +58,46 @@ download() {
 }
 
 install_geproton() {
-    local tool="$STEAM/compatibilitytools.d/$PROTON_PIN"
+    local latest tool tgz url other
+    if ! latest=$(latest_geproton_tag); then
+        latest=$(find "$STEAM/compatibilitytools.d" -mindepth 1 -maxdepth 1 -type d \
+            -name 'GE-Proton*' -printf '%f\n' 2>/dev/null | sort -V | tail -1 || true)
+    fi
+    if [[ -z $latest ]]; then
+        fail "Could not find the latest GE-Proton release. Check the network connection."
+    fi
+    PROTON_TOOL="$latest"
+    tool="$STEAM/compatibilitytools.d/$PROTON_TOOL"
     if [[ -x "$tool/proton" ]]; then
-        ok "$PROTON_PIN is already installed"
+        ok "$PROTON_TOOL is already installed"
     else
-        local tgz="$CACHE/$PROTON_PIN-x86_64.tar.gz" url
+        tgz="$CACHE/$PROTON_TOOL-x86_64.tar.gz"
         mkdir -p "$CACHE" "$STEAM/compatibilitytools.d"
         if [[ ! -s $tgz ]]; then
-            url=$(curl -fsSL --max-time 30 \
-                "https://api.github.com/repos/GloriousEggroll/proton-ge-custom/releases/tags/$PROTON_PIN" 2>/dev/null |
-                python3 -c 'import sys, json
-try:
-    d = json.load(sys.stdin)
-except Exception:
-    sys.exit(0)
-for a in d.get("assets", []):
-    if a.get("name", "").endswith("-x86_64.tar.gz"):
-        print(a.get("browser_download_url", ""))
-        break' 2>/dev/null)
-            [[ -n $url ]] || url="https://github.com/GloriousEggroll/proton-ge-custom/releases/download/$PROTON_PIN/$PROTON_PIN-x86_64.tar.gz"
-            download "$url" "$tgz" || fail "Could not download $PROTON_PIN."
+            url="https://github.com/GloriousEggroll/proton-ge-custom/releases/download/$PROTON_TOOL/$PROTON_TOOL-x86_64.tar.gz"
+            download "$url" "$tgz" || fail "Could not download $PROTON_TOOL."
         fi
-        note "Extracting $PROTON_PIN. This takes a few minutes."
+        note "Extracting $PROTON_TOOL. This takes a few minutes."
         if ! tar -xzf "$tgz" -C "$STEAM/compatibilitytools.d"; then
-            fail "Could not extract $PROTON_PIN."
+            fail "Could not extract $PROTON_TOOL."
         fi
         if [[ ! -x "$tool/proton" ]]; then
-            local other
             other=$(find "$STEAM/compatibilitytools.d" -mindepth 1 -maxdepth 1 -type d \
-                -name "$PROTON_PIN*" ! -path "$tool" 2>/dev/null | head -1)
+                -name "$PROTON_TOOL*" ! -path "$tool" 2>/dev/null | head -1)
             if [[ -n $other && -x "$other/proton" ]]; then
                 mv "$other" "$tool"
             fi
         fi
         rm -f "$tgz"
-        [[ -x "$tool/proton" ]] || fail "$PROTON_PIN was not installed correctly."
-        ok "$PROTON_PIN installed"
+        [[ -x "$tool/proton" ]] || fail "$PROTON_TOOL was not installed correctly."
+        ok "$PROTON_TOOL installed"
     fi
-    use_pinned_proton
+    use_proton
     ensure_wintrust || true
     if grep -qa 'unknown digest algorithm' "$tool/files/lib/wine/x86_64-windows/wintrust.dll" 2>/dev/null; then
-        ok "The wintrust fix is present in $PROTON_PIN"
+        ok "The wintrust fix is present in $PROTON_TOOL"
     else
-        fail "The wintrust fix is missing from $PROTON_PIN."
+        fail "The wintrust fix is missing from $PROTON_TOOL."
     fi
 }
 
@@ -296,8 +305,8 @@ apply_steam_settings() {
     lc=$(find "$STEAM/userdata" -mindepth 3 -maxdepth 3 -path '*/config/localconfig.vdf' \
         -printf '%T@ %p\n' 2>/dev/null | sort -nr | head -1 | cut -d' ' -f2- || true)
     if [[ -f $cfg ]]; then
-        if out=$(python3 "$NO_HESI_DIR/vdf_set.py" set-compat-tool "$cfg" "$APPID" "$PROTON_PIN" 2>&1); then
-            ok "Steam: Assetto Corsa uses $PROTON_PIN ($out)"
+        if out=$(python3 "$NO_HESI_DIR/vdf_set.py" set-compat-tool "$cfg" "$APPID" "$PROTON_TOOL" 2>&1); then
+            ok "Steam: Assetto Corsa uses $PROTON_TOOL ($out)"
         else
             warn "Steam: the Proton version was not set ($out)"
             rc=1

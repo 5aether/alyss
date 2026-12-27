@@ -16,7 +16,7 @@ RUN dnf5 install -y --setopt=install_weak_deps=False gcc libusb1-devel && \
 FROM --platform=linux/amd64 ghcr.io/ublue-os/akmods-nvidia-open:ogc-45 AS akmods-ogc-nvidia
 FROM --platform=linux/amd64 ghcr.io/ublue-os/akmods:ogc-45 AS akmods-ogc-common
 
-# Universal Blue Homebrew files, setup service and update timers.
+# Universal Blue Homebrew files and setup service.
 FROM --platform=linux/amd64 ghcr.io/ublue-os/brew:latest AS brew
 
 # Minimal Fedora bootc base. Universal Blue retired its base-main image in
@@ -34,6 +34,13 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=cache,dst=/var/log \
     --mount=type=tmpfs,dst=/tmp \
     /ctx/modules/10-system.sh
+
+# RPM Fusion, full ffmpeg, GStreamer plugins and all other codecs.
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache \
+    --mount=type=cache,dst=/var/log \
+    --mount=type=tmpfs,dst=/tmp \
+    /ctx/modules/12-codecs.sh
 
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=cache,dst=/var/cache \
@@ -85,16 +92,14 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
 # The Handbrake bridge binary is built from source in handbrake-builder.
 COPY --from=handbrake-builder /handbrake /usr/bin/handbrake
 
-# NVIDIA image: the OGC kernel plus the signed NVIDIA open driver. This image
-# is published as alyss-nvidia.
-FROM build-base AS nvidia
+# Generic image: the OGC kernel without NVIDIA, for AMD, Intel and any other
+# x86_64 hardware. It is the default target and is published as alyss. The
+# NVIDIA image uses this image as its base.
+FROM build-base AS generic
 
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
-    --mount=type=cache,dst=/var/cache \
-    --mount=type=cache,dst=/var/log \
     --mount=type=tmpfs,dst=/tmp \
-    --mount=type=bind,from=akmods-ogc-nvidia,source=/rpms,target=/akmods-rpms \
-    NVIDIA=1 /ctx/modules/16-nvidia.sh
+    NVIDIA=0 /ctx/modules/16-nvidia.sh
 
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=tmpfs,dst=/tmp \
@@ -103,13 +108,17 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
 # Check that the final image follows the bootc image model.
 RUN bootc container lint
 
-# Generic image: the OGC kernel without NVIDIA, for AMD, Intel and any other
-# x86_64 hardware. It is the default target and is published as alyss.
-FROM build-base AS generic
+# NVIDIA image: the generic image plus the signed NVIDIA open driver and its
+# signed kernel modules. This image is published as alyss-nvidia. Every other
+# package comes from the generic image.
+FROM generic AS nvidia
 
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache \
+    --mount=type=cache,dst=/var/log \
     --mount=type=tmpfs,dst=/tmp \
-    NVIDIA=0 /ctx/modules/16-nvidia.sh
+    --mount=type=bind,from=akmods-ogc-nvidia,source=/rpms,target=/akmods-rpms \
+    NVIDIA=1 /ctx/modules/16-nvidia.sh
 
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=tmpfs,dst=/tmp \

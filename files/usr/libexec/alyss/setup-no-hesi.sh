@@ -6,7 +6,7 @@ set -uo pipefail
 . /usr/libexec/alyss/gaming-common.sh
 
 printf 'This installs No Hesi Launcher and the files it needs for Assetto Corsa.\n'
-printf 'It downloads GE-Proton 11-19, WebView2 and the launcher. Steam must be installed with Assetto Corsa.\n'
+printf 'It downloads the latest GE-Proton release, WebView2 and the launcher. Steam must be installed with Assetto Corsa.\n'
 
 find_game_or_fail
 ok "Assetto Corsa folder: $GAME"

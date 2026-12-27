@@ -276,7 +276,7 @@ _rootful_load_image $target_image=image_name $tag=default_tag:
     fi
 
 # Build a disk image from an existing container image with Bootc Image Builder (BIB).
-# Arguments: image name, tag, type (qcow2, raw or iso) and config file.
+# Arguments: image name, tag, type (qcow2 or raw) and config file.
 # Example: just _rebuild-bib localhost/fedora latest qcow2 disk/disk.toml
 _build-bib $target_image $tag $type $config: (_rootful_load_image target_image tag)
     #!/usr/bin/env bash
@@ -320,9 +320,41 @@ build-qcow2 $target_image=("localhost/" + image_name) $tag=default_tag: && (_bui
 [group('Build Virtal Machine Image')]
 build-raw $target_image=("localhost/" + image_name) $tag=default_tag: && (_build-bib target_image tag "raw" "disk/disk.toml")
 
-# Build an ISO virtual machine image
+# Build a light network installer ISO. The ISO installs the published image
+# from the registry and does not contain the image.
 [group('Build Virtal Machine Image')]
-build-iso $target_image=("localhost/" + image_name) $tag=default_tag: && (_build-bib target_image tag "iso" "disk/iso.toml")
+build-iso payload_image=("ghcr.io/" + repo_organization + "/" + image_name + ":" + default_tag):
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    sudo podman build \
+      --build-arg "PAYLOAD_IMAGE={{ payload_image }}" \
+      -t localhost/alyss-installer:latest \
+      -f installer/Containerfile .
+
+    BUILDTMP=$(mktemp -p "${PWD}" -d -t _build-iso.XXXXXXXXXX)
+    trap 'sudo rm -rf "${BUILDTMP}"' EXIT
+
+    sudo podman run --rm --privileged --pull=newer \
+      --security-opt label=type:unconfined_t \
+      -v "${BUILDTMP}:/output" \
+      -v /var/lib/containers/storage:/var/lib/containers/storage \
+      ghcr.io/osbuild/image-builder-cli:latest \
+      build \
+      --output-dir /output \
+      --bootc-ref localhost/alyss-installer:latest \
+      --bootc-default-fs ext4 \
+      generic-iso
+
+    sudo chown -R "$(id -u):$(id -g)" "${BUILDTMP}"
+    mapfile -t isos < <(find "${BUILDTMP}" -type f -name '*.iso')
+    if [[ ${#isos[@]} -ne 1 ]]; then
+      echo "ERROR: expected one ISO file, found ${#isos[@]}" >&2
+      find "${BUILDTMP}" -type f >&2
+      exit 1
+    fi
+    mkdir -p output/bootiso
+    mv -f "${isos[0]}" output/bootiso/install.iso
 
 # Rebuild a QCOW2 virtual machine image
 [group('Build Virtal Machine Image')]
@@ -332,9 +364,9 @@ rebuild-qcow2 $target_image=("localhost/" + image_name) $tag=default_tag: && (_r
 [group('Build Virtal Machine Image')]
 rebuild-raw $target_image=("localhost/" + image_name) $tag=default_tag: && (_rebuild-bib target_image tag "raw" "disk/disk.toml")
 
-# Rebuild an ISO virtual machine image
+# Rebuild a network installer ISO
 [group('Build Virtal Machine Image')]
-rebuild-iso $target_image=("localhost/" + image_name) $tag=default_tag: && (_rebuild-bib target_image tag "iso" "disk/iso.toml")
+rebuild-iso payload_image=("ghcr.io/" + repo_organization + "/" + image_name + ":" + default_tag): && (build-iso payload_image)
 
 # Run a disk image in a virtual machine.
 _run-vm $target_image $tag $type $config:
@@ -349,7 +381,11 @@ _run-vm $target_image $tag $type $config:
 
     # Build the disk image first if it is missing.
     if [[ ! -f "${image_file}" ]]; then
-        just "build-${type}" "$target_image" "$tag"
+        if [[ $type == iso ]]; then
+            just build-iso
+        else
+            just "build-${type}" "$target_image" "$tag"
+        fi
     fi
 
     # Find a free port for the web console.
@@ -388,7 +424,7 @@ run-vm-raw $target_image=("localhost/" + image_name) $tag=default_tag: && (_run-
 
 # Run a virtual machine from an ISO
 [group('Run Virtal Machine')]
-run-vm-iso $target_image=("localhost/" + image_name) $tag=default_tag: && (_run-vm target_image tag "iso" "disk/iso.toml")
+run-vm-iso $target_image=("localhost/" + image_name) $tag=default_tag: && (_run-vm target_image tag "iso" "disk/disk.toml")
 
 # Run a disk image with systemd-vmspawn.
 [group('Run Virtal Machine')]

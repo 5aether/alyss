@@ -57,3 +57,11 @@ systemctl enable handbrake.service
 systemctl enable flatpak-preinstall.service
 systemctl disable flatpak-add-fedora-repos.service
 systemctl mask flatpak-add-fedora-repos.service
+
+# New images are built every day at 10:00 UTC. The user installs them with
+# alyss-update, so disable the automatic bootc updater.
+for unit in bootc-fetch-apply-updates.timer bootc-fetch-apply-updates.service; do
+    if [[ -e "/usr/lib/systemd/system/${unit}" || -e "/etc/systemd/system/${unit}" ]]; then
+        systemctl mask "${unit}"
+    fi
+done

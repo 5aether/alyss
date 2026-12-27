@@ -1,4 +1,5 @@
-# Check for updates to the GitHub Actions used in this repository every week.
+# Check for updates to the GitHub Actions used in this repository every day
+# at 10:00 UTC.
 # Docs: https://docs.github.com/github/administering-a-repository/configuration-options-for-dependency-updates
 
 version: 2
@@ -6,4 +7,6 @@ updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "daily"
+      time: "10:00"
+      timezone: "Etc/UTC"

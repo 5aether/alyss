@@ -1,24 +1,14 @@
 #!/usr/bin/env bash
 # Gaming base for both images: native Steam, GameMode, MangoHud and Gamescope,
-# hardware video decode for AMD and Intel, GPU firmware and CPU microcode.
-# RPM Fusion is used only during the build; module 90 removes its repo files.
+# GPU firmware and CPU microcode. RPM Fusion is enabled in module 12.
 set -euo pipefail
 
-# shellcheck source=/dev/null
-. /usr/lib/os-release
-FEDORA_VERSION="${VERSION_ID:?os-release has no VERSION_ID}"
-
-dnf5 install -y --setopt=install_weak_deps=False \
-    "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-${FEDORA_VERSION}.noarch.rpm" \
-    "https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-${FEDORA_VERSION}.noarch.rpm"
-
 # Steam is native, not Flatpak: the No Hesi and Content Manager commands use
-# the Steam library and Proton. Mesa freeworld adds the H.264 and H.265
-# hardware video decode that Fedora's Mesa leaves out. ntsync-autoload loads
-# the NTSYNC module at boot, which helps Wine and Proton sync.
+# the Steam library and Proton. ntsync-autoload loads the NTSYNC module at
+# boot, which helps Wine and Proton sync.
 dnf5 install -y \
     steam steam-devices gamemode gamemode.i686 gamescope mangohud mangohud.i686 \
-    mesa-va-drivers-freeworld intel-media-driver ntsync-autoload \
+    ntsync-autoload \
     amd-gpu-firmware intel-gpu-firmware amd-ucode-firmware microcode_ctl
 
 for tool in steam gamemoded gamemoderun mangohud gamescope; do

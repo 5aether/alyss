@@ -28,16 +28,18 @@ What is already included in the base:
 
 Trade-offs compared with other options:
 
-- RPM Fusion is enabled during the image build only, to install native Steam
-  and the hardware video drivers. Module 90 removes its repository files again.
-  Fedora bootc includes `bootc-fetch-apply-updates.timer` for automatic image
-  updates; rollback is handled by bootc as usual.
+- RPM Fusion Free and Nonfree are enabled in the final image. The build uses
+  them for Steam, `libdvdcss` and the full codecs and keeps the repository files
+  and signing keys, so users can install RPM Fusion packages later.
+- `bootc-fetch-apply-updates.timer` is masked. New images are built every day
+  at 10:00 UTC and the user installs them with `alyss-update` or `bootc upgrade`.
+  Rollback is handled by bootc as usual.
 - `rpm-ostree` and `dnf5` are available at build time; runtime package layering
   is not the intended way to customise the image.
-- Ubuntu/custom mainline kernels and uBlue codecs are not present. The `ujust`
-  command is available for Alyss recipes; the full Universal Blue recipe set is
-  not included. Alyss adds the Universal Blue signed OGC kernel and the NVIDIA
-  open driver in its own image, as described below; add only what the image needs.
+- Universal Blue codecs are not used; Alyss uses RPM Fusion for the full codecs
+  and hardware video drivers. The `ujust` command is available for Alyss
+  recipes; the full Universal Blue recipe set is not included. Alyss adds the
+  Universal Blue signed OGC kernel and NVIDIA open driver as described below.
 
 ## Images
 
@@ -45,11 +47,14 @@ Alyss publishes two signed x86_64 images:
 
 - `ghcr.io/<owner>/alyss`: the generic image. It has the signed OGC kernel and
   no NVIDIA driver. It works on AMD, Intel and other x86_64 hardware.
-- `ghcr.io/<owner>/alyss-nvidia`: the NVIDIA image. It has the signed OGC
-  kernel and the signed NVIDIA open driver.
+- `ghcr.io/<owner>/alyss-nvidia`: the NVIDIA image. It is built `FROM` the
+  generic image and adds only the Universal Blue signed NVIDIA open driver and
+  its signed kernel modules.
 
-Both images have the same desktop, gaming tools and `ujust` commands. Disk
-images from `build-disk.yml` use the generic image.
+The generic image is built first, so the NVIDIA image gets every generic package,
+tool and config file from it. Both images have the same desktop, gaming tools,
+codecs and `ujust` commands. Disk images from `build-disk.yml` use the generic
+image.
 
 ## Repository layout
 
@@ -57,19 +62,25 @@ images from `build-disk.yml` use the generic image.
 Containerfile                  Modular image build (one RUN layer per module)
 image.env                      Image name, description and build defaults
 modules/                       Build modules, each with one responsibility
-  05-branding.sh               Alyss identity, version derived from the Fedora base
-  10-system.sh                 Audio, network, Bluetooth, power, keyring, FUSE, Flatpak, fonts, tools
+  05-branding.sh               Alyss identity and logo, version derived from the Fedora base
+  10-system.sh                 Base upgrade, audio, network, Bluetooth, power, keyring, FUSE, Flatpak, fonts, tools
+  12-codecs.sh                 RPM Fusion, full ffmpeg, GStreamer plugins and all codecs
   15-ogc-kernel.sh             Universal Blue signed OGC kernel
   16-nvidia.sh                 Universal Blue signed NVIDIA open driver (NVIDIA image only)
-  20-niri.sh                   Niri, Wayland stack, portals, terminal and tools
-  22-gaming.sh                 Steam, GameMode, MangoHud, Gamescope, video drivers, firmware
+  20-niri.sh                   Niri, Wayland stack, portals, kitty and tools
+  22-gaming.sh                 Steam, GameMode, MangoHud, Gamescope, GPU firmware, microcode
   25-skwir.sh                  Skwir file manager from its Fedora repository
-  30-mandara.sh                Verified, version-pinned Mandara release RPM
-  35-homebrew.sh               Homebrew dependencies and services from Universal Blue
+  30-mandara.sh                Latest Mandara release RPM, checked and verified at build time
+  35-homebrew.sh               Homebrew dependencies and setup service from Universal Blue
   40-integrations.sh           System files, login manager, services, user defaults
-  90-finalize.sh               Remove build repositories, caches and logs
+  90-finalize.sh               Remove build-only repositories, caches and logs (keeps RPM Fusion)
 src/handbrake/handbrake.c      Handbrake USB bridge source, built in a throwaway stage
+src/branding/                  Source JPG logos (Alyss, AlyssAlt, AlyssDots, AlyssLinux, AlyssMinimal)
 files/                         Files copied into the image root (/)
+  usr/bin/alyss-update         Update TUI: system image, Flatpak apps and Homebrew apps
+  usr/share/applications/alyss-update.desktop  Alyss Update desktop entry (opens in kitty)
+  usr/share/icons/hicolor/     Lossless PNG Alyss icons in all sizes (apps/alyss*.png)
+  usr/share/pixmaps/           256 px PNG icons and distributor-logo.png
   etc/niri/config.kdl          Default Niri configuration
   etc/skel/.config/niri/       Per-user Niri config that includes Mandara's drop-in
   etc/greetd/config.toml       greetd runs Mandara Login (in cage)
@@ -94,9 +105,10 @@ files/                         Files copied into the image root (/)
   usr/lib/systemd/system/flatpak-preinstall.service  First-boot Bazaar install
   usr/lib/tmpfiles.d/mandara.conf
   usr/share/alyss/fastfetch-logo.txt
-disk/                          bootc-image-builder disk and ISO configs
-Justfile                       Local build, rechunk, VM/ISO and lint recipes
-.github/workflows/             Image and disk image builds
+disk/disk.toml                 bootc-image-builder disk image config
+installer/Containerfile        Anaconda live installer environment for the network ISO
+Justfile                       Local build, rechunk, VM/network ISO and lint recipes
+.github/workflows/             Image, disk image and installer ISO builds
 ```
 
 ### How the modules are organised
@@ -104,10 +116,15 @@ Justfile                       Local build, rechunk, VM/ISO and lint recipes
 Each `modules/NN-*.sh` script runs in its own `RUN` step in the Containerfile
 with a bind-mounted build context. A module only touches its own concern:
 
-- **10-system**: packages shared by every session, including FUSE 2 and FUSE 3
-  (`fuse`, `fuse-libs`, `fuse3`, `fuse3-libs`) so AppImages run for all users,
-  `flatpak` for Flathub applications, Python for the game setup scripts,
-  `usbutils` and `libusb1` for the Handbrake bridge, and `just` for `ujust`.
+- **10-system**: upgrades all packages from the Fedora repositories
+  (`dnf5 upgrade -y --refresh`), then installs packages shared by every session,
+  including FUSE 2 and FUSE 3 (`fuse`, `fuse-libs`, `fuse3`, `fuse3-libs`) so
+  AppImages run for all users, `flatpak` for Flathub applications, Python for
+  the game setup scripts, `usbutils` and `libusb1` for the Handbrake bridge,
+  and `just` for `ujust`.
+- **12-codecs**: installs RPM Fusion Free and Nonfree (and the Free tainted
+  repository), replaces the restricted codec packages with the full RPM Fusion
+  builds and installs all codecs. See the codecs section below.
 - **15-ogc-kernel**: replaces the Fedora kernel with the signed OGC kernel,
   verifies its signature, checks the BPF LSM and builds the initramfs. It also
   installs the tools used by the Secure Boot and EAC checks (`mokutil`,
@@ -117,22 +134,72 @@ with a bind-mounted build context. A module only touches its own concern:
   signatures. In the generic image it does nothing and fails if NVIDIA modules
   are present.
 - **20-niri**: the compositor and its Wayland/portal dependencies.
-- **22-gaming**: native Steam, GameMode, MangoHud, Gamescope, AMD and Intel
-  hardware video decode, GPU firmware and CPU microcode. It enables GameMode's
-  user service.
+- **22-gaming**: native Steam, GameMode, MangoHud, Gamescope, GPU firmware and
+  CPU microcode. It enables GameMode's user service.
 - **25-skwir**: installs Skwir from its Fedora repository, checks its files and
   removes other file managers. Skwir is the only file manager.
-- **30-mandara**: the Mandara Shell release. To update Mandara, change
-  `MANDARA_VERSION` and the `MANDARA_SHA256` sums in this file only.
+- **30-mandara**: checks GitHub for the latest Mandara release, verifies the
+  RPM with the release's `SHA256SUMS` and installs it. No version is pinned.
 - **35-homebrew**: copies Homebrew from Universal Blue's `ublue-os/brew`
-  image, installs the packages Homebrew needs and enables the setup service
-  and update timers.
+  image, installs the packages Homebrew needs, enables the setup service and
+  masks the automatic update timers.
 - **40-integrations**: declarative files, login manager, services (including
   `flatpak-preinstall.service` for Bazaar and `handbrake.service`), removal of
-  other app stores and the per-user defaults generated with `mandara setup`.
-- **90-finalize**: removes the build-only package repositories (Skwir, RPM
-  Fusion and the Universal Blue Copr), package manager caches, logs and
-  temporary files.
+  other app stores, masking of `bootc-fetch-apply-updates.timer` and the
+  per-user defaults generated with `mandara setup`.
+- **90-finalize**: removes the build-only package repositories (Skwir,
+  Universal Blue, Copr, negativo17 and NVIDIA's third-party repositories),
+  package manager caches, logs, temporary files and `/boot` state. It keeps
+  RPM Fusion and turns it back on after the NVIDIA script.
+
+### Updates and alyss-update
+
+A GitHub Actions workflow builds both images every day at 10:00 UTC
+(`.github/workflows/build.yml`). Each build starts with `dnf5 upgrade -y
+--refresh`, installs the latest packages from Fedora and RPM Fusion, resolves
+the latest Mandara GitHub release, and pulls the newest Universal Blue kernel,
+NVIDIA and Homebrew images. Dependabot checks the GitHub Actions daily at 10:00
+UTC and Renovate updates the pinned cosign version.
+
+Automatic updates in the image are disabled (`bootc-fetch-apply-updates.timer`,
+`brew-update.timer` and `brew-upgrade.timer` are masked), so the user decides
+when to update:
+
+- **Alyss Update** (`alyss-update`) opens in kitty from the desktop entry
+  `Alyss Update` ("Update all of your system in a second."). It shows every
+  update source: the system image (all RPM packages, kernel, drivers and
+  Mandara), Flatpak apps (system and user) and Homebrew apps. All sources are
+  selected by default; press Enter to update all of them.
+- `alyss-update --yes` updates all sources without the menu and
+  `alyss-update --list` shows the sources. Run it as your normal user; it asks
+  for sudo when needed.
+- `bootc upgrade` updates only the system image.
+
+After a system image update, reboot to start the new image. Kitty is the only
+terminal and Niri opens it with `Mod+T`.
+
+## Codecs and RPM Fusion
+
+`modules/12-codecs.sh` installs the RPM Fusion Free and Nonfree release
+packages and the Free tainted repository. RPM Fusion stays in the final image.
+The script replaces Fedora's restricted codec libraries with the full RPM
+Fusion builds and installs all codecs:
+
+- `ffmpeg` with `libx264` and `libx265` (replaces the `ffmpeg-free` and
+  `libav*-free` libraries with `--allowerasing`).
+- `gstreamer1-plugins-bad-freeworld`, `gstreamer1-plugins-ugly`,
+  `gstreamer1-plugins-good`, `gstreamer1-plugins-good-extras`,
+  `gstreamer1-plugins-bad-free`, `gstreamer1-plugins-bad-free-extras`,
+  `gstreamer1-plugin-openh264` (with the `openh264` library from Fedora's
+  OpenH264 repository), `gstreamer1-plugin-dav1d`, `gstreamer1-vaapi` and
+  `gstreamer1-svt-vp9`.
+- `fdk-aac` (replaces `fdk-aac-free`).
+- `libheif-freeworld` for HEVC, H.264 and H.265 images in HEIF and AVIF files.
+- `mesa-va-drivers-freeworld`, `mesa-vulkan-drivers-freeworld` and
+  `intel-media-driver` for hardware H.264 and H.265 decode on AMD and Intel GPUs.
+- `pipewire-codec-aptx` for Bluetooth aptX audio and `libdvdcss` for DVDs.
+
+The build fails if any free codec package remains or a codec is missing.
 
 Optional packages can be added as a new module (for example
 `modules/50-optional.sh`) without touching the other modules.
@@ -212,14 +279,10 @@ chosen for AMD, Intel and NVIDIA systems:
 - `mangohud`: FPS and hardware overlay. Set `MANGOHUD=1` in
   `~/.config/nohesi-linux/config` to show it.
 - `gamescope`: micro-compositor with scaling and frame limiting.
-- `mesa-va-drivers-freeworld` from RPM Fusion free: hardware H.264 and H.265
-  decode on AMD GPUs. Fedora's Mesa does not include these codecs.
-- `intel-media-driver` from RPM Fusion nonfree: hardware video decode on Intel
-  GPUs.
 - `ntsync-autoload`: loads the NTSYNC kernel module at boot for Wine and
   Proton.
 - `amd-gpu-firmware`, `intel-gpu-firmware`, `amd-ucode-firmware` and
-  `intel-ucode-firmware`: GPU firmware and CPU microcode updates.
+  `microcode_ctl`: GPU firmware and CPU microcode updates.
 
 The NVIDIA image also gets the signed NVIDIA open driver from
 `ghcr.io/ublue-os/akmods-nvidia-open:ogc-45`. Both images keep Mesa and the
@@ -239,12 +302,14 @@ Steam must be installed and Assetto Corsa must be started once from Steam
 before these commands run. Both commands are safe to run again. They do these
 steps:
 
-- Download GE-Proton 11-19 into the Steam compatibility tools folder and apply
-  the wintrust fix that No Hesi and Custom Shaders Patch need.
+- Find the latest GE-Proton release on GitHub, download it into the Steam
+  compatibility tools folder, and apply the wintrust fix that No Hesi and
+  Custom Shaders Patch need.
 - Copy Microsoft's `d3dcompiler_47.dll` into the game prefix.
 - Install the commands `nohesi-launcher`, `ac-content-manager` and
   `nohesi-repair` in `~/.local/bin`, with menu entries and icons.
-- Set Assetto Corsa to use GE-Proton 11-19 in Steam. `setup-no-hesi` sets the
+- Set Assetto Corsa to use the newest installed GE-Proton release in Steam.
+  `setup-no-hesi` sets the
   Steam start options to `nohesi-launcher %command%`; `setup-content-manager`
   sets `ac-content-manager %command%` unless No Hesi Launcher is already set.
 - Remove the download cache when the command finishes.
@@ -261,9 +326,12 @@ or updates Custom Shaders Patch on its first start.
 
 The No Hesi scripts use the Steam folder, the game library and the Proton
 prefix from the current user. They work with Assetto Corsa in any Steam library.
-The launchers use GE-Proton 11-19 when it is installed, so the wintrust fix
-stays active. The runtime files come from `/usr/share/alyss/nohesi/`. Read
-`common.sh` and the desktop entries there for the details.
+The launchers and setup commands use the newest installed GE-Proton release
+(the setup commands check GitHub for the latest release), so the wintrust fix
+stays active. When no GE-Proton build is installed, they fall back to the
+Proton build that last ran the prefix. The runtime files come from
+`/usr/share/alyss/nohesi/`. Read `common.sh` and the desktop entries there for
+the details.
 
 ### Handbrake
 
@@ -334,8 +402,9 @@ and `zstd`). `curl` is already in the base image.
 On first boot, `brew-setup.service` unpacks the bundled Homebrew tarball into
 `/home/linuxbrew/.linuxbrew` and gives it to user ID 1000. The login shell
 scripts add Homebrew to `PATH`, with system binaries kept first. The
-`brew-update.timer` and `brew-upgrade.timer` timers are enabled for automatic
-updates. Run `brew` as a normal user, not as root.
+`brew-update.timer` and `brew-upgrade.timer` timers are masked, so Homebrew
+does not update in the background. `alyss-update` runs `brew update` and
+`brew upgrade` when the user asks. Run `brew` as a normal user, not as root.
 
 ## OGC kernel, NVIDIA and Secure Boot
 
@@ -411,8 +480,9 @@ on the same computer.
 
 - `/usr/lib/os-release` (and `/etc/os-release`, a symlink to it):
   `NAME="Alyss"`, `PRETTY_NAME="Alyss <version>"`, `ID=alyss`,
-  `ID_LIKE="fedora"`, `VERSION_ID=<version>`. Keeping `ID_LIKE=fedora` lets
-  Fedora tools, dnf and Mandara continue to detect the Fedora family.
+  `ID_LIKE="fedora"`, `VERSION_ID=<version>` and `LOGO=alyss-linux`. Keeping
+  `ID_LIKE=fedora` lets Fedora tools, dnf and Mandara continue to detect the
+  Fedora family.
 - `/usr/lib/fedora-release`, `/usr/lib/alyss-release`, `/etc/system-release`,
   `/etc/alyss-release` and `/usr/lib/system-release-cpe` with the Alyss name.
 - `/etc/issue` is a symlink to `/usr/lib/issue`, which uses `\S`; agetty
@@ -424,6 +494,15 @@ deployment's `/usr/lib/os-release` (plus the deployment version and index), so
 new deployments show `Alyss <version>` in the boot loader. The UEFI firmware
 entry created by bootupd uses the system-release identity as well.
 
+The source images are in `src/branding/` (`Alyss.jpg`, `AlyssAlt.jpg`,
+`AlyssDots.jpg`, `AlyssLinux.jpg`, `AlyssMinimal.jpg`). They are converted to
+lossless PNGs in all icon sizes under `/usr/share/icons/hicolor/<size>/apps/` as
+`alyss.png`, `alyss-alt.png`, `alyss-dots.png`, `alyss-linux.png` and
+`alyss-minimal.png`, with 256 px copies in `/usr/share/pixmaps/`.
+`distributor-logo.png` points to `alyss-linux.png`. `LOGO=alyss-linux` in
+`/usr/lib/os-release` makes the desktop About page show the Alyss Linux logo,
+and the `Alyss Update` desktop entry uses the `alyss-alt` icon.
+
 `fastfetch` is installed with a system config (`/etc/fastfetch/config.jsonc`)
 that uses the Alyss ASCII logo. Its OS line reads `Alyss <version>` from
 `/etc/os-release`.
@@ -433,9 +512,9 @@ To move to Fedora 46, change the `FROM` tag in the `Containerfile` to
 the new base, so `os-release`, release files, boot menu, console banner and
 fastfetch all become `Alyss 46` with no other edits.
 
-Internal Fedora package metadata (`rpm -q fedora-release-*`), Fedora package
-repositories and the Fedora installer ISO volume label still use the Fedora
-name for compatibility; they are not user-facing branding.
+Internal Fedora package metadata (`rpm -q fedora-release-*`) and Fedora package
+repositories still use the Fedora name for compatibility; they are not
+user-facing branding.
 
 ## Niri
 
@@ -452,16 +531,18 @@ Users with an existing home can copy `/etc/niri/config.kdl` to
 ## Mandara
 
 Mandara is installed system-wide from the official **prebuilt RPM** published in
-the GitHub release `v0.65.0` (x86_64 and aarch64). The build script pins the
-version and both SHA-256 sums from the release's `SHA256SUMS` asset, downloads
-over HTTPS and verifies the checksum before installing with dnf.
+the latest GitHub release (x86_64 and aarch64). On every build,
+`modules/30-mandara.sh` asks GitHub for the latest release tag, downloads the
+matching `mandara-<version>-1.<arch>.rpm` and the release's `SHA256SUMS` asset
+over HTTPS, verifies the SHA-256 checksum and installs the RPM with dnf. The
+daily 10:00 UTC build therefore installs a new Mandara release the day it is
+published; no version is pinned in the repository.
 
 Why the RPM instead of compiling from source:
 
 - It is the project's official release artifact and includes all companions,
   desktop entries, icons, PAM file and language packs.
 - No Rust toolchain or build dependencies are installed in the final image.
-- Updates are a one-line version and checksum bump in `modules/30-mandara.sh`.
 
 `mandara install` is not used: it is an interactive installer for traditional
 desktop systems and installs into the user's home. In Alyss the binaries live in
@@ -488,7 +569,7 @@ Required runtime packages used by Mandara are split between `modules/10-system.s
 just build                       # build the generic image as localhost/alyss:latest
 just build alyss-nvidia latest nvidia  # build the NVIDIA image
 just build-qcow2                 # build a QCOW2 VM image from the generic image
-just build-iso                   # build an installer ISO from the generic image
+just build-iso                   # build the light network installer ISO
 just lint                        # shellcheck all Bash scripts
 just check                       # check Justfile syntax
 ```
@@ -501,11 +582,25 @@ the `SIGNING_SECRET` repository secret):
 - `ghcr.io/<owner>/alyss`
 - `ghcr.io/<owner>/alyss-nvidia`
 
-GitHub Actions also builds the qcow2 and anaconda ISO images in
-`build-disk.yml` from the generic image. The NVIDIA modules themselves are
-signed with Universal Blue's Secure Boot key, not a self-signed key. The build
-checks all five modules against that key and stops if a signature does not
-match.
+GitHub Actions builds the qcow2 image in `build-disk.yml` from the generic
+image. The light network installer ISO is built by `build-iso.yml` only when
+`installer/**` or that workflow changes; it is not rebuilt on image builds.
+
+The installer ISO uses `image-builder-cli` (`ghcr.io/osbuild/image-builder-cli`)
+with the `generic-iso` type and the installer container in
+`installer/Containerfile`. The ISO does not contain the Alyss image. Anaconda
+runs `bootc --source-imgref registry:ghcr.io/<owner>/alyss:latest
+--target-imgref ghcr.io/<owner>/alyss:latest`, so the ISO fetches the current
+generic image from GHCR at install time and the installed system tracks that
+image for updates. The same ISO can be used after the image is updated. Rebuild
+it only when the installer files change. The workflow runs on pushes and pull
+requests that change `installer/**` or `.github/workflows/build-iso.yml`, and on
+manual dispatch. It uploads `Alyss-Installer.iso` and its SHA-256 sum as the
+`alyss-installer-iso` artifact.
+
+The NVIDIA modules themselves are signed with Universal Blue's Secure Boot key,
+not a self-signed key. The build checks all five modules against that key and
+stops if a signature does not match.
 
 Switch a bootc system to a locally built image (the image must be in root's
 containers storage, see the Justfile and README instructions in the recipes):

@@ -89,6 +89,26 @@ AKMODNV_PATH="${AKMODS_RPMS}" IMAGE_NAME=alyss MULTILIB=1 \
     bash "$install_script"
 rm -f "$install_script"
 
+# The driver must be Universal Blue's signed build from the akmods image, not
+# RPM Fusion's NVIDIA packages. RPM Fusion uses different package names.
+if rpm -qa --qf '%{NAME}\n' | grep -E '^(akmod-nvidia|xorg-x11-drv-nvidia)' >/dev/null; then
+    echo "ERROR: RPM Fusion NVIDIA packages are installed" >&2
+    exit 1
+fi
+local_driver="$(rpm -qp --qf '%{VERSION}-%{RELEASE}' /akmods-rpms/nvidia/nvidia-driver-[0-9]*.x86_64.rpm | head -1)"
+installed_driver="$(rpm -q --qf '%{VERSION}-%{RELEASE}' nvidia-driver)"
+if [[ "${installed_driver}" != "${local_driver}" ]]; then
+    echo "ERROR: nvidia-driver ${installed_driver} is not Universal Blue's ${local_driver}" >&2
+    exit 1
+fi
+kmod_rpm="$(find /akmods-rpms/kmods -maxdepth 1 -name 'kmod-nvidia-*.rpm' | head -1)"
+local_kmod="$(rpm -qp --qf '%{VERSION}-%{RELEASE}' "${kmod_rpm}")"
+installed_kmod="$(rpm -q --qf '%{VERSION}-%{RELEASE}' kmod-nvidia)"
+if [[ "${installed_kmod}" != "${local_kmod}" ]]; then
+    echo "ERROR: kmod-nvidia ${installed_kmod} is not Universal Blue's ${local_kmod}" >&2
+    exit 1
+fi
+
 # Build the module index and the initramfs again with the NVIDIA modules.
 depmod -a "${KERNEL_VERSION}"
 export DRACUT_NO_XATTR=1

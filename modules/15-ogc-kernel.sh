@@ -78,6 +78,10 @@ fi
 # Install Universal Blue's public MOK key and support files.
 dnf5 install -y "${UBLUE_ADDONS_RPMS}"/ublue-os-akmods-addons-*.rpm
 
+# /root is a symlink to /var/roothome in bootc images. Create the target so
+# dracut can copy /root without an error.
+install -d -m 0700 /var/roothome
+
 # Build the module index and the initramfs for the OGC kernel.
 depmod -a "${KERNEL_VERSION}"
 export DRACUT_NO_XATTR=1

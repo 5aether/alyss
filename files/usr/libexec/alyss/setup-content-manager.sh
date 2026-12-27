@@ -6,7 +6,7 @@ set -uo pipefail
 . /usr/libexec/alyss/gaming-common.sh
 
 printf 'This installs Content Manager and Custom Shaders Patch 0.3.1 for Assetto Corsa.\n'
-printf 'It downloads GE-Proton 11-19 and the files it needs. Steam must be installed with Assetto Corsa.\n'
+printf 'It downloads the latest GE-Proton release and the files it needs. Steam must be installed with Assetto Corsa.\n'
 
 find_game_or_fail
 ok "Assetto Corsa folder: $GAME"

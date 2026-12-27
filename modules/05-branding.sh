@@ -31,6 +31,7 @@ VARIANT="Alyss"
 VARIANT_ID=alyss
 IMAGE_ID=alyss
 IMAGE_VERSION="${ALYSS_VERSION}"
+LOGO=alyss-linux
 EOF
 if [ -n "${BASE_SUPPORT_END}" ]; then
     printf 'SUPPORT_END=%s\n' "${BASE_SUPPORT_END}" >> "${tmp}"

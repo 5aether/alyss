@@ -4,6 +4,10 @@
 # desktop tools.
 set -euo pipefail
 
+# Update every package from the Fedora repositories before installing Alyss
+# packages. The daily build at 10:00 UTC always starts with the latest base.
+dnf5 upgrade -y --refresh
+
 dnf5 install -y --setopt=install_weak_deps=False \
     pipewire pipewire-utils pipewire-pulseaudio wireplumber \
     NetworkManager NetworkManager-openvpn bluez \

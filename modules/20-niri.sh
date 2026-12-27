@@ -9,4 +9,4 @@ dnf5 install -y --setopt=install_weak_deps=False \
     niri xwayland-satellite \
     xdg-desktop-portal xdg-desktop-portal-gnome xdg-desktop-portal-gtk \
     mesa-dri-drivers mesa-vulkan-drivers mesa-libEGL vulkan-loader \
-    foot
+    kitty
