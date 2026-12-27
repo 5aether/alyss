@@ -200,6 +200,104 @@ install_d3dcompiler() {
     fi
 }
 
+# Content Manager needs the .NET Framework 4.5.2 or newer in the prefix.
+# The registry Release value is 379893 for 4.5.2 and 528040 for 4.8.
+dotnet_release() {
+    nh_wine reg query 'HKLM\Software\Microsoft\NET Framework Setup\NDP\v4\Full' \
+        /v Release 2>/dev/null | tr -d '\r' |
+        awk '$1 == "Release" { print $NF; exit }'
+}
+
+# Wine writes a fake .NET registry key and stub mscoree.dll even without .NET.
+# A real install has clr.dll in the .NET folder.
+dotnet_installed() {
+    local release
+    release=$(dotnet_release) || return 1
+    [[ -n $release ]] || return 1
+    (( release >= 379893 )) || return 1
+    [[ -s "$PFX/drive_c/windows/Microsoft.NET/Framework64/v4.0.30319/clr.dll" ||
+       -s "$PFX/drive_c/windows/Microsoft.NET/Framework/v4.0.30319/clr.dll" ]]
+}
+
+# The .NET installers fail in a Proton prefix without these steps. Proton
+# writes a fake .NET 4 key, so the installer stops. Proton also links Wine
+# builtins into the prefix, and Windows Installer cannot overwrite the links.
+prepare_dotnet_prefix() {
+    local path
+    nh_wine reg delete 'HKLM\Software\Microsoft\NET Framework Setup\NDP\v4' \
+        /f >/dev/null 2>&1 || true
+    nh_wine reg delete 'HKLM\Software\Wow6432Node\Microsoft\NET Framework Setup\NDP\v4' \
+        /f >/dev/null 2>&1 || true
+    for path in \
+        "$PFX/drive_c/windows/Microsoft.NET"/Framework*/v4.0.30319/diasymreader.dll \
+        "$PFX/drive_c/windows/Microsoft.NET"/Framework*/v4.0.30319/fusion.dll \
+        "$PFX/drive_c/windows/Microsoft.NET"/Framework*/v4.0.30319/ngen.exe \
+        "$PFX/drive_c/windows/system32/dxva2.dll" \
+        "$PFX/drive_c/windows/syswow64/dxva2.dll" \
+        "$PFX/drive_c/windows/system32/evr.dll" \
+        "$PFX/drive_c/windows/syswow64/evr.dll" \
+        "$PFX/drive_c/windows/system32/uiautomationcore.dll" \
+        "$PFX/drive_c/windows/syswow64/uiautomationcore.dll"; do
+        [[ -L $path ]] || continue
+        if [[ -e $path ]]; then
+            cp -Lf "$path" "$path.alyss-new" &&
+                chmod u+w "$path.alyss-new" &&
+                mv -f "$path.alyss-new" "$path"
+        else
+            rm -f "$path"
+        fi
+    done
+}
+
+# Older winetricks writes OnlyUseLatestCLR to the wrong key for 32-bit
+# programs. Without the correct key, the next Proton prefix update waits on a
+# hidden .NET dialog.
+dotnet_registry_fix() {
+    nh_wine reg add 'HKLM\Software\Microsoft\.NETFramework' \
+        /v OnlyUseLatestCLR /t REG_DWORD /d 1 /f >/dev/null 2>&1 || true
+    nh_wine reg add 'HKLM\Software\Wow6432Node\Microsoft\.NETFramework' \
+        /v OnlyUseLatestCLR /t REG_DWORD /d 1 /f >/dev/null 2>&1 || true
+}
+
+install_dotnet() {
+    local protontricks winetricks proton_name
+    if dotnet_installed; then
+        dotnet_registry_fix
+        ok ".NET Framework is in the prefix"
+        return 0
+    fi
+    protontricks=$(command -v protontricks || true)
+    [[ -n $protontricks ]] || protontricks=/usr/sbin/protontricks
+    winetricks=$(command -v winetricks || true)
+    [[ -n $winetricks ]] || winetricks=/usr/sbin/winetricks
+    if [[ ! -x $protontricks || ! -x $winetricks ]]; then
+        fail "protontricks is not installed. .NET Framework cannot be installed in the prefix."
+    fi
+    # Protontricks reads the tool name from compatibilitytool.vdf. With it set,
+    # Protontricks uses this Proton and does not need Steam's appinfo cache.
+    proton_name=$(awk -F'"' '/"compat_tools"/ { found = 1; next }
+        found && /^[[:space:]]*"[^"]+"/ { print $2; exit }' \
+        "$TOOL/compatibilitytool.vdf" 2>/dev/null || true)
+    [[ -n $proton_name ]] || proton_name="${PROTON_TOOL}-x86_64"
+    prepare_dotnet_prefix
+    note "Installing .NET Framework 4.8 in the prefix (needed by Content Manager). This takes a few minutes."
+    if ! PROTON_VERSION="$proton_name" \
+        "$protontricks" --no-bwrap -c "$winetricks -q dotnet48" "$APPID"; then
+        fail "Could not install .NET Framework 4.8 in the prefix."
+    fi
+    # Winetricks leaves the prefix on Windows 7. Assetto Corsa uses Windows 10.
+    nh_wine winecfg -v win10 >/dev/null 2>&1 || true
+    if ! nh_wine cmd /c ver 2>/dev/null | grep -q '10\.0'; then
+        nh_wine winecfg -v win10 >/dev/null 2>&1 || true
+    fi
+    dotnet_registry_fix
+    if dotnet_installed; then
+        ok ".NET Framework is installed in the prefix"
+    else
+        fail ".NET Framework is missing from the prefix after installation."
+    fi
+}
+
 install_cm() {
     local exe="$GAME/AssettoCorsa.exe"
     local bak="$GAME/AssettoCorsa.exe.bak"

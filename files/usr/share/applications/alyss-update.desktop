@@ -2,7 +2,7 @@
 Type=Application
 Name=Alyss Update
 Comment=Update all of your system in a second.
-Exec=kitty alyss-update
+Exec=kitty -e alyss-update
 Icon=alyss-alt
 Terminal=false
 Categories=System;

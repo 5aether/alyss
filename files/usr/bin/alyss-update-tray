@@ -235,6 +235,34 @@ def icon_pixmap():
         return []
 
 
+def display_env():
+    """Return an environment that can open a window from a user service.
+
+    The systemd user service can start before the compositor imports
+    WAYLAND_DISPLAY or DISPLAY. Find the running display socket instead.
+    """
+    env = os.environ.copy()
+    runtime_dir = env.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    env["XDG_RUNTIME_DIR"] = runtime_dir
+    if not env.get("WAYLAND_DISPLAY"):
+        try:
+            names = sorted(os.listdir(runtime_dir))
+        except OSError:
+            names = []
+        sockets = [
+            name for name in names
+            if name.startswith("wayland-") and not name.endswith(".lock")
+        ]
+        if sockets:
+            env["WAYLAND_DISPLAY"] = sockets[0]
+    if not env.get("WAYLAND_DISPLAY") and not env.get("DISPLAY"):
+        for number in range(16):
+            if os.path.exists(f"/tmp/.X11-unix/X{number}"):
+                env["DISPLAY"] = f":{number}"
+                break
+    return env
+
+
 class TrayApp:
     def __init__(self):
         self.connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
@@ -393,13 +421,18 @@ class TrayApp:
 
     # ---- actions ----
     def open_updater(self):
-        command = ["kitty", "alyss-update"]
-        if shutil.which("kitty") is None:
-            command = [shutil.which("alyss-update") or "/usr/bin/alyss-update"]
+        kitty = shutil.which("kitty") or "/usr/bin/kitty"
+        updater = shutil.which("alyss-update") or "/usr/bin/alyss-update"
+        if os.path.exists(kitty):
+            command = [kitty, "-e", updater]
+        else:
+            command = [updater]
         try:
             subprocess.Popen(
                 command,
                 start_new_session=True,
+                env=display_env(),
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )

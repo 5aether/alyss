@@ -10,10 +10,11 @@ set -euo pipefail
 # extension, which would pull GNOME Shell and GDM into the image.
 dnf5 install -y --setopt=install_weak_deps=False \
     steam steam-devices gamemode gamemode.i686 gamescope mangohud mangohud.i686 \
+    protontricks winetricks \
     ntsync-autoload \
     amd-gpu-firmware intel-gpu-firmware amd-ucode-firmware microcode_ctl
 
-for tool in steam gamemoded gamemoderun mangohud gamescope; do
+for tool in steam gamemoded gamemoderun mangohud gamescope protontricks winetricks; do
     if ! command -v "${tool}" >/dev/null; then
         echo "ERROR: the gaming package did not install ${tool}" >&2
         exit 1

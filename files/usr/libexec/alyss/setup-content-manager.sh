@@ -17,6 +17,9 @@ install_geproton
 step "Prefix files"
 install_d3dcompiler
 
+step ".NET Framework"
+install_dotnet
+
 step "Content Manager"
 install_cm
 
