@@ -1,47 +1,54 @@
 #!/usr/bin/env bash
-# Install Bazaar from Flathub on first boot and retry until the network is
-# online. Flatpak records a successfully preinstalled app in the system repo
-# config, so repeated runs never reinstall an app the user removed.
+# Install all Flatpaks listed in preinstall.d on first boot and retry until
+# the network is online. Flatpak records each app it preinstalls in the system
+# repo config, so repeated runs never reinstall an app the user removed.
 set -uo pipefail
 
-APP="io.github.kolunmi.Bazaar"
 REPO_CONFIG="/var/lib/flatpak/repo/config"
 
-installed() {
-    flatpak info --system "${APP}" >/dev/null 2>&1
-}
-
-preinstalled_before() {
-    [[ -f "${REPO_CONFIG}" ]] &&
-        grep -qE '^xa\.preinstalled=.*io\.github\.kolunmi\.Bazaar' "${REPO_CONFIG}"
-}
-
-finished() {
-    installed || preinstalled_before
-}
-
-preinstall_requested() {
+requested_apps() {
     local dir file
     for dir in /usr/share/flatpak/preinstall.d /etc/flatpak/preinstall.d; do
         for file in "${dir}"/*.preinstall; do
             [[ -e "${file}" ]] || continue
-            if grep -qsF '[Flatpak Preinstall io.github.kolunmi.Bazaar]' "${file}"; then
-                return 0
-            fi
+            sed -n 's/^\[Flatpak Preinstall \([^]]*\)\]$/\1/p' "${file}"
         done
-    done
-    return 1
+    done | sort -u
 }
 
-# Do nothing if the OS no longer asks for Bazaar, or if it was already
-# preinstalled once. Flatpak keeps the marker after a user uninstalls Bazaar,
-# so this respects that choice.
-if ! preinstall_requested || finished; then
+app_installed() {
+    flatpak info --system "$1" >/dev/null 2>&1
+}
+
+app_preinstalled_before() {
+    local app="$1"
+    local patterns
+    [[ -f "${REPO_CONFIG}" ]] || return 1
+    patterns=$(sed -n 's/^xa\.preinstalled=//p' "${REPO_CONFIG}" 2>/dev/null || true)
+    [[ "${patterns}" == *"app/${app}/"* ]]
+}
+
+all_finished() {
+    local app
+    for app in "${apps[@]}"; do
+        if ! app_installed "${app}" && ! app_preinstalled_before "${app}"; then
+            return 1
+        fi
+    done
+    return 0
+}
+
+mapfile -t apps < <(requested_apps)
+
+# Do nothing if the OS no longer asks for any preinstalled app, or if every
+# requested app was already preinstalled once. Flatpak keeps the marker after
+# a user uninstalls an app, so this respects that choice.
+if (( ${#apps[@]} == 0 )) || all_finished; then
     exit 0
 fi
 
 while true; do
-    if finished; then
+    if all_finished; then
         exit 0
     fi
 
@@ -51,7 +58,7 @@ while true; do
                 /usr/share/flatpak/remotes.d/flathub.flatpakrepo || true
         fi
         flatpak preinstall -y || true
-        if finished; then
+        if all_finished; then
             exit 0
         fi
         sleep 60

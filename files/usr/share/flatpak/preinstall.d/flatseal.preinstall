@@ -1,0 +1,5 @@
+# Flatseal lets users review and change Flatpak permissions.
+# Keep this file. If you remove it, `flatpak preinstall` will uninstall Flatseal.
+[Flatpak Preinstall com.github.tchx84.Flatseal]
+Branch=stable
+IsRuntime=false

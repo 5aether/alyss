@@ -103,7 +103,8 @@ files/                         Files copied into the image root (/)
   usr/share/alyss/nohesi/      No Hesi and Content Manager runtime files
   usr/share/flatpak/remotes.d/flathub.flatpakrepo  Flathub system remote
   usr/share/flatpak/preinstall.d/bazaar.preinstall  Bazaar preinstall list
-  usr/libexec/alyss/flatpak-preinstall  First-boot Bazaar install helper with online retry
+  usr/share/flatpak/preinstall.d/flatseal.preinstall  Flatseal preinstall list
+  usr/libexec/alyss/flatpak-preinstall  First-boot Bazaar and Flatseal install helper with online retry
   usr/lib/systemd/system/flatpak-preinstall.service  First-boot Bazaar install service
   usr/lib/tmpfiles.d/mandara.conf
   usr/share/alyss/fastfetch-logo.txt
@@ -154,9 +155,9 @@ with a bind-mounted build context. A module only touches its own concern:
   image, installs the packages Homebrew needs, enables the setup service and
   masks the automatic update timers.
 - **40-integrations**: declarative files, login manager, services (including
-  `flatpak-preinstall.service` for Bazaar and `handbrake.service`), removal of
-  other app stores, masking of `bootc-fetch-apply-updates.timer` and the
-  per-user defaults generated with `mandara setup`.
+  `flatpak-preinstall.service` for Bazaar and Flatseal and `handbrake.service`),
+  removal of other app stores, masking of `bootc-fetch-apply-updates.timer` and
+  the per-user defaults generated with `mandara setup`.
 - **90-finalize**: removes every package repository and RPM Fusion signing
   key, then removes package manager caches, logs, documentation, man pages,
   translations, Python bytecode, temporary files and `/boot` state. The final
@@ -222,7 +223,7 @@ easy to inspect; it does not make OCI layers separately updatable. Use
 `just rechunk` (chunkah) to split the published image into smaller layers for
 better resumability, as in the build workflow.
 
-## Flatpak, Flathub and Bazaar
+## Flatpak, Flathub, Bazaar and Flatseal
 
 Alyss installs `flatpak` in `modules/10-system.sh`. Flathub is preconfigured as
 a system-wide remote by `/usr/share/flatpak/remotes.d/flathub.flatpakrepo`
@@ -234,17 +235,20 @@ flatpak install flathub <app-id>
 flatpak remotes --system
 ```
 
-**Bazaar** (`io.github.kolunmi.Bazaar`) is the only app store. It is a Flatpak
-application, so it is not baked into the read-only image. On first boot,
-`flatpak-preinstall.service` runs `/usr/libexec/alyss/flatpak-preinstall`.
-The helper waits until Flathub is reachable, repairs the Flathub system remote
-if needed, and runs `flatpak preinstall -y` until Bazaar is installed. That
-includes an offline first boot: the service retries in the background and does
-not block boot. Flatpak records Bazaar's preinstalled state, so if the user
-later removes Bazaar, the helper does not install it again. The file
-`/usr/share/flatpak/preinstall.d/bazaar.preinstall` tells Flatpak to install
-Bazaar from Flathub for all users. Keep this file: removing it makes
-`flatpak preinstall` uninstall Bazaar. Fedora's Flatpak remote service
+**Bazaar** (`io.github.kolunmi.Bazaar`) is the only app store. **Flatseal**
+(`com.github.tchx84.Flatseal`) is the Flatpak permissions manager. Both are
+Flatpak applications, so they are not baked into the read-only image. On first
+boot, `flatpak-preinstall.service` runs
+`/usr/libexec/alyss/flatpak-preinstall`. The helper waits until Flathub is
+reachable, repairs the Flathub system remote if needed, and runs `flatpak
+preinstall -y` until every requested app is installed. That includes an
+offline first boot: the service retries in the background and does not block
+boot. Flatpak records each app's preinstalled state, so if the user later
+removes Bazaar or Flatseal, the helper does not install it again. The files
+`/usr/share/flatpak/preinstall.d/bazaar.preinstall` and
+`/usr/share/flatpak/preinstall.d/flatseal.preinstall` tell Flatpak to install
+Bazaar and Flatseal from Flathub for all users. Keep these files: removing one
+makes `flatpak preinstall` uninstall that app. Fedora's Flatpak remote service
 (`flatpak-add-fedora-repos.service`) is disabled and masked, so Flathub is the
 only remote. Other app-store packages (`gnome-software`, `gnome-packagekit`,
 `plasma-discover`, `dnfdragora`, `apper`, `pamac`) are removed if present, and
