@@ -6,6 +6,19 @@ set -uo pipefail
 
 REPO_CONFIG="/var/lib/flatpak/repo/config"
 
+# Give every system Flatpak read access to the host GTK settings, themes and
+# icons so apps use the same look as the rest of Alyss. /var is machine-local,
+# so the override is written here at boot, not stored in the image.
+OVERRIDES="/var/lib/flatpak/overrides/global"
+if [[ ! -f $OVERRIDES ]]; then
+    mkdir -p "$(dirname "$OVERRIDES")"
+    cat >"$OVERRIDES" <<'EOF'
+[Context]
+filesystems=xdg-config/gtk-3.0:ro;xdg-config/gtk-4.0:ro;xdg-data/themes:ro;xdg-data/icons:ro;
+EOF
+    chmod 0644 "$OVERRIDES"
+fi
+
 requested_apps() {
     local dir file
     for dir in /usr/share/flatpak/preinstall.d /etc/flatpak/preinstall.d; do
