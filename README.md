@@ -1,63 +1,168 @@
-# Alyss
+<p align="center">
+  <img src="src/branding/AlyssLinux.png" width="620" alt="Alyss Linux">
+</p>
 
-A small, opinionated Fedora bootc image for a Wayland desktop built around
-[Niri](https://github.com/niri-wm/niri) and
-[Mandara Shell](https://github.com/theHamdiz/mandara). It also has a gaming
-setup with native Steam, performance tools and `ujust` commands.
+<h1 align="center">Alyss</h1>
 
-## Base image
+<p align="center">
+  A focused Fedora bootc image built on <b>Niri</b>, <b>Mandara Shell</b> and <b>Wayland</b>.<br>
+  Fast, purple, gaming-ready, and made to update as one clean image.
+</p>
 
-**Base:** `quay.io/fedora/fedora-bootc:45` (Fedora 45, minimal bootc image).
+<p align="center">
+  <a href="https://github.com/5aether/alyss/stargazers"><img src="https://img.shields.io/github/stars/5aether/alyss?style=for-the-badge&logo=github&color=8b5cf6&labelColor=1e1b4b&label=stars" alt="Stars"></a>
+  <a href="https://github.com/5aether/alyss/network/members"><img src="https://img.shields.io/github/forks/5aether/alyss?style=for-the-badge&color=7c3aed&labelColor=1e1b4b&label=forks" alt="Forks"></a>
+  <img src="https://img.shields.io/github/commit-activity/t/5aether/alyss?style=for-the-badge&color=a855f7&labelColor=1e1b4b&label=commits" alt="Commits">
+  <a href="https://github.com/5aether/alyss/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/5aether/alyss/build.yml?style=for-the-badge&color=c084fc&labelColor=1e1b4b&label=image%20build" alt="Image build"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/5aether/alyss?style=for-the-badge&color=d946ef&labelColor=1e1b4b&label=license" alt="License"></a>
+</p>
 
-Why this base:
+<p align="center">
+  <img src="https://img.shields.io/badge/Fedora-45-8b5cf6?style=for-the-badge&labelColor=1e1b4b" alt="Fedora 45">
+  <img src="https://img.shields.io/badge/base-bootc-7c3aed?style=for-the-badge&labelColor=1e1b4b" alt="bootc">
+  <img src="https://img.shields.io/badge/Wayland-Niri-a855f7?style=for-the-badge&labelColor=1e1b4b" alt="Niri">
+  <img src="https://img.shields.io/badge/shell-Mandara-c084fc?style=for-the-badge&labelColor=1e1b4b" alt="Mandara">
+  <img src="https://img.shields.io/badge/arch-x86__64-d946ef?style=for-the-badge&labelColor=1e1b4b" alt="x86_64">
+</p>
 
-- Universal Blue's minimal image (`ghcr.io/ublue-os/base-main`) was retired on
-  14 December 2026. Universal Blue no longer publishes a base image without a
-  desktop; its remaining `*-main` images are Silverblue (GNOME) and Kinoite
-  (KDE), and its end-user images (Bazzite, Bluefin, Aurora) include full desktops.
-- The minimal official Fedora bootc image is the fallback required by the
-  project priorities. It is actively maintained, signed and built for bootc.
-- It avoids GNOME, KDE, compositors and applications that are not needed.
+<p align="center">
+  <a href="#-download--install">Download</a> · <a href="#-whats-inside">Features</a> · <a href="#-branding">Branding</a> · <a href="#-build-and-usage">Build</a>
+</p>
 
-What is already included in the base:
+> **Alyss is a small, opinionated Fedora bootc image for a Wayland desktop.**
+> It ships Niri and Mandara Shell, native Steam and gaming tools, the signed OGC
+> kernel, full codecs, Homebrew, and a single update screen for the whole system.
+> It keeps the GNOME desktop stack out of the image.
 
-- systemd, bootc, dnf5, rpm-ostree tooling, NetworkManager, polkit, sudo,
-  a Fedora kernel (replaced by the signed OGC kernel in Alyss) and the Fedora
-  base userspace (about 680 packages).
-- No display manager, compositor, desktop environment, PipeWire or portals.
+## 📊 Stats & Activity
 
-Trade-offs compared with other options:
+| ⭐ Stars | 🍴 Forks | 👁 Watchers | 📝 Commits | 🐛 Open issues | 📦 Repo size | 🕒 Last commit |
+|:--:|:--:|:--:|:--:|:--:|:--:|:--:|
+| <img src="https://img.shields.io/github/stars/5aether/alyss?style=flat-square&color=8b5cf6" alt="Stars"> | <img src="https://img.shields.io/github/forks/5aether/alyss?style=flat-square&color=7c3aed" alt="Forks"> | <img src="https://img.shields.io/github/watchers/5aether/alyss?style=flat-square&color=6d28d9" alt="Watchers"> | <img src="https://img.shields.io/github/commit-activity/t/5aether/alyss?style=flat-square&color=a855f7&label=commits" alt="Commits"> | <img src="https://img.shields.io/github/issues/5aether/alyss?style=flat-square&color=f472b6" alt="Open issues"> | <img src="https://img.shields.io/github/repo-size/5aether/alyss?style=flat-square&color=a78bfa" alt="Repo size"> | <img src="https://img.shields.io/github/last-commit/5aether/alyss?style=flat-square&color=c084fc" alt="Last commit"> |
 
-- RPM Fusion Free and Nonfree are used only during the build. The build uses
-  them for Steam, `libdvdcss` and the full codecs, then `90-finalize.sh` removes
-  all package repositories from the final image. Updates come from the bootc
-  image.
-- `bootc-fetch-apply-updates.timer` is masked. New images are built every day
-  at 10:00 UTC and the user installs them with `alyss-update` or `bootc upgrade`.
-  Rollback is handled by bootc as usual.
-- `rpm-ostree` and `dnf5` are available at build time; runtime package layering
-  is not the intended way to customise the image.
-- Universal Blue codecs are not used; Alyss uses RPM Fusion for the full codecs
-  and hardware video drivers. The `ujust` command is available for Alyss
-  recipes; the full Universal Blue recipe set is not included. Alyss adds the
-  Universal Blue signed OGC kernel and NVIDIA open driver as described below.
+<p align="center">
+  <a href="https://github.com/5aether/alyss/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/5aether/alyss/build.yml?style=flat-square&label=image%20build&color=8b5cf6&labelColor=1e1b4b" alt="Image build"></a>
+  <a href="https://github.com/5aether/alyss/actions/workflows/build-iso.yml"><img src="https://img.shields.io/github/actions/workflow/status/5aether/alyss/build-iso.yml?style=flat-square&label=installer%20ISO&color=a855f7&labelColor=1e1b4b" alt="Installer ISO build"></a>
+</p>
 
-## Images
+## 🚀 Download & Install
 
-Alyss publishes two signed x86_64 images:
+There are two ways to get Alyss. Pick the one that fits your computer.
 
-- `ghcr.io/<owner>/alyss`: the generic image. It has the signed OGC kernel and
-  no NVIDIA driver. It works on AMD, Intel and other x86_64 hardware.
-- `ghcr.io/<owner>/alyss-nvidia`: the NVIDIA image. It is built `FROM` the
-  generic image and adds only the Universal Blue signed NVIDIA open driver and
-  its signed kernel modules.
+| Path | Best for |
+|:--|:--|
+| **[Rebase a bootc system](#option-1--rebase-a-bootc-system)** | You already run Fedora Silverblue, Kinoite, Bazzite, Bluefin, Aurora or Alyss. |
+| **[Installer ISO](#option-2--installer-iso)** | A clean install on a new computer or a normal (non-bootc) Fedora system. |
+| **[Build it locally](#-build-and-usage)** | Testing changes before they are published. |
 
-The generic image is built first, so the NVIDIA image gets every generic package,
-tool and config file from it. Both images have the same desktop, gaming tools,
-codecs and `ujust` commands. The installer ISO workflow builds one network
-installer ISO for each image.
+### Option 1 — Rebase a bootc system
 
-## Repository layout
+Back up your files first. A switch replaces the operating system but keeps your
+home directory. You can return to the old image with `sudo bootc rollback`.
+
+**Generic image** — AMD, Intel and other x86_64 hardware:
+
+```bash
+sudo bootc switch ghcr.io/5aether/alyss:latest
+sudo systemctl reboot
+```
+
+**NVIDIA image** — GeForce RTX 20/30/40/50 and GTX 16 series:
+
+```bash
+sudo bootc switch ghcr.io/5aether/alyss-nvidia:latest
+sudo systemctl reboot
+```
+
+Both images are signed with the repository cosign key. Check a pull with:
+
+```bash
+cosign verify --key https://raw.githubusercontent.com/5aether/alyss/main/cosign.pub \
+  ghcr.io/5aether/alyss:latest
+```
+
+### Option 2 — Installer ISO
+
+The Alyss installer is a **light network installer**. The ISO does not contain
+the system image. It starts Anaconda, and Anaconda downloads the current image
+from GHCR during the install. The installed system then tracks that image for
+updates. You need a network connection during the install.
+
+1. Open the latest green run of
+   [Build installer ISO](https://github.com/5aether/alyss/actions/workflows/build-iso.yml).
+2. Download one of the artifacts:
+   - `alyss-installer-iso-generic` → `Alyss-Installer-Generic.iso`
+   - `alyss-installer-iso-nvidia` → `Alyss-Installer-NVIDIA.iso`
+3. Extract the zip and check the checksum:
+
+   ```bash
+   sha256sum -c Alyss-Installer-Generic.iso.sha256
+   ```
+
+4. Write the ISO to a USB drive. Check the device name with `lsblk` first.
+
+   ```bash
+   sudo dd if=Alyss-Installer-Generic.iso of=/dev/sdX bs=4M status=progress oflag=sync
+   ```
+
+You can also open the ISO with **Fedora Media Writer**. If the workflow
+artifacts have expired, run **Build installer ISO** again with
+`workflow_dispatch`.
+
+### First boot
+
+On the first boot with network access, Alyss installs **Bazaar**, **Flatseal**
+and **DistroShelf** from Flathub. The helper retries in the background until
+Flathub is reachable, so an offline first boot still works. Open **Alyss
+Update** later to update the system image, Flatpak apps and Homebrew together.
+
+## 🪐 What's inside
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Niri-8b5cf6?style=flat-square&labelColor=1e1b4b" alt="Niri">
+  <img src="https://img.shields.io/badge/Mandara%20Shell-a855f7?style=flat-square&labelColor=1e1b4b" alt="Mandara Shell">
+  <img src="https://img.shields.io/badge/Kitty-7c3aed?style=flat-square&labelColor=1e1b4b" alt="Kitty">
+  <img src="https://img.shields.io/badge/Fastfetch-c084fc?style=flat-square&labelColor=1e1b4b" alt="Fastfetch">
+  <img src="https://img.shields.io/badge/Plymouth-d946ef?style=flat-square&labelColor=1e1b4b" alt="Plymouth">
+  <img src="https://img.shields.io/badge/Flatpak-8b5cf6?style=flat-square&labelColor=1e1b4b" alt="Flatpak">
+  <img src="https://img.shields.io/badge/Distrobox-a855f7?style=flat-square&labelColor=1e1b4b" alt="Distrobox">
+  <img src="https://img.shields.io/badge/Podman-7c3aed?style=flat-square&labelColor=1e1b4b" alt="Podman">
+  <img src="https://img.shields.io/badge/Skwir-c084fc?style=flat-square&labelColor=1e1b4b" alt="Skwir">
+  <img src="https://img.shields.io/badge/Steam-d946ef?style=flat-square&labelColor=1e1b4b" alt="Steam">
+  <img src="https://img.shields.io/badge/OGC%20kernel-8b5cf6?style=flat-square&labelColor=1e1b4b" alt="OGC kernel">
+  <img src="https://img.shields.io/badge/NVIDIA%20open-a855f7?style=flat-square&labelColor=1e1b4b" alt="NVIDIA open">
+  <img src="https://img.shields.io/badge/Secure%20Boot-7c3aed?style=flat-square&labelColor=1e1b4b" alt="Secure Boot">
+  <img src="https://img.shields.io/badge/Homebrew-c084fc?style=flat-square&labelColor=1e1b4b" alt="Homebrew">
+</p>
+
+| Area | Highlights |
+|:--|:--|
+| **Desktop** | **Niri** Wayland compositor, **Mandara Shell**, **Kitty** with the Mandara Corniche palette, **Fastfetch** with the Alyss logo, **greetd** + Mandara Login, and an **Alyss Plymouth** boot splash with the AlyssLinux logo. |
+| **Apps** | **Bazaar**, **Flatseal** and **DistroShelf** from Flathub; **Distrobox**, **Podman** and **Skopeo** on the host; **Skwir** as the only file manager with all drive and network backends; **GParted** and **GNOME Disks**; **GNOME Keyring**, `libsecret` and **Seahorse**. |
+| **Gaming** | Native **Steam**, **GameMode**, **MangoHud**, **Gamescope**, **NTSYNC**, GPU firmware and CPU microcode. `ujust` setups for **Content Manager**, **No Hesi**, **Handbrake** and **Deadband**. **Easy Anti-Cheat** readiness checks. |
+| **Kernel** | Signed **OGC kernel** from Universal Blue, signed **NVIDIA open driver** in the NVIDIA image, **Secure Boot** key enrollment, and **RPM Fusion** full codecs. |
+| **Updates** | **Alyss Update** TUI for the system image, Flatpak apps and Homebrew. **bootc** handles image updates and rollback. New images build every day at 10:00 UTC. |
+
+## 🎨 Branding
+
+<p align="center">
+  <b>Alyss Linux</b> is the main mark. Every icon is a PNG with a transparent background.
+</p>
+
+| Alyss Linux | Alyss Alt | Alyss | Alyss Dots | Alyss Minimal |
+|:--:|:--:|:--:|:--:|:--:|
+| <img src="src/branding/AlyssLinux.png" width="180" alt="Alyss Linux"> | <img src="src/branding/AlyssAlt.png" width="110" alt="Alyss Alt"> | <img src="src/branding/Alyss.png" width="110" alt="Alyss"> | <img src="src/branding/AlyssDots.png" width="190" alt="Alyss Dots"> | <img src="src/branding/AlyssMinimal.png" width="110" alt="Alyss Minimal"> |
+
+**AlyssAlt** is the **Alyss Update** icon. The source images live in
+`src/branding/`. The build keeps RGBA transparency and writes all icon sizes to
+`/usr/share/icons/hicolor/*/apps/` and `/usr/share/pixmaps/`.
+
+---
+
+## 📚 Documentation
+
+<details>
+<summary><b>📦 Repository layout</b></summary>
 
 ```
 Containerfile                  Modular image build (one RUN layer per module)
@@ -68,7 +173,7 @@ modules/                       Build modules, each with one responsibility
   11-plymouth.sh               Plymouth boot splash with the AlyssLinux logo
   12-codecs.sh                 RPM Fusion, full ffmpeg, GStreamer plugins and all codecs
   13-distrobox.sh              Distrobox, Podman and Skopeo
-  14-disk-tools.sh             GParted and GNOME Disks
+  14-disk-tools.sh             GParted, GNOME Disks and the lxpolkit agent
   15-ogc-kernel.sh             Universal Blue signed OGC kernel
   16-nvidia.sh                 Universal Blue signed NVIDIA open driver (NVIDIA image only)
   18-keyrings.sh               GNOME Keyring, libsecret and Seahorse
@@ -123,11 +228,47 @@ Justfile                       Local build, rechunk, VM/network ISO and lint rec
 .github/workflows/             Image and installer ISO builds
 ```
 
-### How the modules are organised
+</details>
+
+<details>
+<summary><b>🧱 Base image</b></summary>
+
+**Base:** `quay.io/fedora/fedora-bootc:45` (Fedora 45, minimal bootc image).
+
+- Universal Blue's minimal image (`ghcr.io/ublue-os/base-main`) was retired on
+  14 December 2026. Its remaining `*-main` images are Silverblue (GNOME) and
+  Kinoite (KDE), and its end-user images include full desktops.
+- The official minimal Fedora bootc image is actively maintained, signed and
+  built for bootc. It avoids GNOME and KDE desktop stacks, extra compositors
+  and unnecessary applications.
+- The base already includes systemd, bootc, dnf5, rpm-ostree tooling,
+  NetworkManager, polkit, sudo and a Fedora kernel (replaced by the signed OGC
+  kernel in Alyss). It has no display manager, compositor, desktop environment,
+  PipeWire or portals.
+- RPM Fusion Free and Nonfree are used only during the build for Steam,
+  `libdvdcss` and the full codecs. Module 90 removes all package repositories
+  from the final image; updates come from the bootc image.
+- `bootc-fetch-apply-updates.timer` is masked. New images are built every day
+  at 10:00 UTC and the user installs them with `alyss-update` or
+  `sudo bootc upgrade`. Rollback is handled by bootc as usual.
+- `rpm-ostree` and `dnf5` are available at build time; runtime package layering
+  is not the intended way to customise the image.
+- Alyss uses RPM Fusion for the full codecs and hardware video drivers. `ujust`
+  is available for Alyss recipes; the full Universal Blue recipe set is not
+  included. Alyss adds the Universal Blue signed OGC kernel and NVIDIA open
+  driver.
+
+</details>
+
+<details>
+<summary><b>🛠️ How the modules are organised</b></summary>
 
 Each `modules/NN-*.sh` script runs in its own `RUN` step in the Containerfile
 with a bind-mounted build context. A module only touches its own concern:
 
+- **05-branding**: replaces the Fedora identity with Alyss in `os-release`,
+  release files and the console issue banner. It keeps `ID_LIKE=fedora` so
+  Fedora tools, dnf and Mandara continue to detect the Fedora family.
 - **10-system**: upgrades all packages from the Fedora repositories
   (`dnf5 upgrade -y --refresh`), then installs packages shared by every session,
   including Wi-Fi, WWAN and Bluetooth networking (`NetworkManager-wifi`,
@@ -146,17 +287,22 @@ with a bind-mounted build context. A module only touches its own concern:
   theme whose logo below the spinner is `src/branding/AlyssLinux.png`. It sets
   `Theme=alyss`, adds the dracut Plymouth module and checks the theme files. The
   initramfs with Plymouth is built later in module 15.
-- **13-distrobox**: installs `distrobox`, `podman` and `skopeo` and checks them
-  for every user. DistroShelf uses these host tools.
-- **14-disk-tools**: installs `gparted` and `gnome-disk-utility` and checks both
-  commands.
 - **12-codecs**: installs RPM Fusion Free and Nonfree (and the Free tainted
   repository), replaces the restricted codec packages with the full RPM Fusion
   builds and installs all codecs. See the codecs section below.
+- **13-distrobox**: installs `distrobox`, `podman` and `skopeo` and checks them
+  for every user. DistroShelf uses these host tools.
+- **14-disk-tools**: installs `lxpolkit`, `gparted` and `gnome-disk-utility` and
+  checks all three commands. GParted needs a PolicyKit authentication agent;
+  `lxpolkit` fills that role without pulling GNOME Shell and GDM into the
+  image. The module fails if GDM, GNOME Shell, GNOME Control Center, GNOME
+  Session, GNOME Settings Daemon or Evolution Data Server is installed. GNOME
+  Disks is the only GNOME desktop app in the image.
 - **15-ogc-kernel**: replaces the Fedora kernel with the signed OGC kernel,
   verifies its signature, checks the BPF LSM and builds the initramfs. It also
   installs the tools used by the Secure Boot and EAC checks (`mokutil`,
-  `sbsigntools`, `openssl`, `kmod` and `tpm2-tools`).
+  `sbsigntools`, `openssl`, `kmod` and `tpm2-tools`). Old kernel module files
+  are removed before the OGC kernel is installed so only its modules remain.
 - **16-nvidia**: adds the signed NVIDIA open driver and its signed modules in
   the NVIDIA image, rebuilds the initramfs and checks all five module
   signatures. In the generic image it does nothing and fails if NVIDIA modules
@@ -166,7 +312,9 @@ with a bind-mounted build context. A module only touches its own concern:
   keyring, and Seahorse manages it.
 - **20-niri**: the compositor and its Wayland/portal dependencies.
 - **22-gaming**: native Steam, GameMode, MangoHud, Gamescope, GPU firmware and
-  CPU microcode. It enables GameMode's user service.
+  CPU microcode. It enables GameMode's user service and disables weak
+  dependencies so Steam does not pull in the GNOME Shell appindicator
+  extension.
 - **25-skwir**: installs `skwir-full` from Skwir's Fedora repository with its
   GVfs and remote backends, checks its files, helpers and drive/network tools,
   enables Avahi for nearby servers and removes other file managers. Skwir is the
@@ -186,7 +334,10 @@ with a bind-mounted build context. A module only touches its own concern:
   translations, Python bytecode, temporary files and `/boot` state. The final
   image has no package repositories.
 
-### Updates and alyss-update
+</details>
+
+<details>
+<summary><b>🔄 Updates and Alyss Update</b></summary>
 
 A GitHub Actions workflow builds both images every day at 10:00 UTC
 (`.github/workflows/build.yml`). Each build starts with `dnf5 upgrade -y
@@ -200,7 +351,7 @@ Automatic updates in the image are disabled (`bootc-fetch-apply-updates.timer`,
 when to update:
 
 - **Alyss Update** (`alyss-update`) opens in kitty from the desktop entry
-  `Alyss Update` ("Update all of your system in a second."). It shows every
+  **Alyss Update** ("Update all of your system in a second."). It shows every
   update source: the system image (all RPM packages, kernel, drivers and
   Mandara), Flatpak apps (system and user) and Homebrew apps. All sources are
   selected by default; press Enter to update all of them.
@@ -210,12 +361,15 @@ when to update:
 - The menu follows the terminal size, including when the window is resized. It
   takes its accent color from the GTK4 portal setting
   (`org.freedesktop.appearance accent-color`), so it follows Mandara Shell.
-- `bootc upgrade` updates only the system image.
+- `sudo bootc upgrade` updates only the system image.
 
 After a system image update, reboot to start the new image. Kitty is the only
 terminal and Niri opens it with `Mod+T`.
 
-## Codecs and RPM Fusion
+</details>
+
+<details>
+<summary><b>🎬 Codecs and RPM Fusion</b></summary>
 
 `modules/12-codecs.sh` installs the RPM Fusion Free and Nonfree release
 packages and the Free tainted repository for the build. Module 90 removes all
@@ -249,7 +403,10 @@ easy to inspect; it does not make OCI layers separately updatable. Use
 `just rechunk` (chunkah) to split the published image into smaller layers for
 better resumability, as in the build workflow.
 
-## Flatpak, Flathub, Bazaar, Flatseal and DistroShelf
+</details>
+
+<details>
+<summary><b>📦 Flatpak, Flathub, Bazaar, Flatseal and DistroShelf</b></summary>
 
 Alyss installs `flatpak` in `modules/10-system.sh`. Flathub is preconfigured as
 a system-wide remote by `/usr/share/flatpak/remotes.d/flathub.flatpakrepo`
@@ -289,7 +446,10 @@ portal priority for Niri is set in `/etc/xdg-desktop-portal/niri-portals.conf`;
 see the Skwir section below. The minimal Fedora bootc base has no Flatpak
 packages and no Flathub remote.
 
-## Skwir and portals
+</details>
+
+<details>
+<summary><b>📁 Skwir and portals</b></summary>
 
 Skwir is installed from its Fedora repository as a binary RPM. The build runs
 `dnf install https://skwir.org/rpm/fedora/own/skwir-repository.rpm` and then
@@ -329,7 +489,10 @@ Fedora 45 has no GTK4 portal package, so the GTK portal in Fedora
 user portal config in `~/.config/xdg-desktop-portal/`, which takes priority
 over the system file.
 
-## Gaming
+</details>
+
+<details>
+<summary><b>🎮 Gaming</b></summary>
 
 Alyss installs native Steam, not Flatpak Steam. The game setup commands use the
 Steam library and Proton prefix in the user's home. The gaming packages are
@@ -371,9 +534,9 @@ steps:
 - Install the commands `nohesi-launcher`, `ac-content-manager` and
   `nohesi-repair` in `~/.local/bin`, with menu entries and icons.
 - Set Assetto Corsa to use the newest installed GE-Proton release in Steam.
-  `setup-no-hesi` sets the
-  Steam start options to `nohesi-launcher %command%`; `setup-content-manager`
-  sets `ac-content-manager %command%` unless No Hesi Launcher is already set.
+  `setup-no-hesi` sets the Steam start options to `nohesi-launcher %command%`;
+  `setup-content-manager` sets `ac-content-manager %command%` unless No Hesi
+  Launcher is already set.
 - Remove the download cache when the command finishes.
 
 `setup-content-manager` downloads Content Manager and installs it as
@@ -452,7 +615,10 @@ session user access without running Deadband as root. If the rule step is
 skipped, Deadband still starts; run the command again to install the rules,
 then unplug and reconnect the device once.
 
-## Homebrew
+</details>
+
+<details>
+<summary><b>🍺 Homebrew</b></summary>
 
 Alyss includes Homebrew from Universal Blue's `ghcr.io/ublue-os/brew:latest`
 image. The build copies its system files into the image, and the build
@@ -468,7 +634,10 @@ scripts add Homebrew to `PATH`, with system binaries kept first. The
 does not update in the background. `alyss-update` runs `brew update` and
 `brew upgrade` when the user asks. Run `brew` as a normal user, not as root.
 
-## OGC kernel, NVIDIA and Secure Boot
+</details>
+
+<details>
+<summary><b>🔐 OGC kernel, NVIDIA and Secure Boot</b></summary>
 
 Alyss uses the **OGC kernel** from the Open Gaming Collective in both images.
 The **NVIDIA open driver** is built and signed by **Universal Blue** and is in
@@ -534,7 +703,10 @@ must also be enabled in the firmware. Easy Anti-Cheat accepts only recognized
 MOKs, so do not enroll other keys (for example a key from another distribution)
 on the same computer.
 
-## Branding and version
+</details>
+
+<details>
+<summary><b>🏷️ Branding and version</b></summary>
 
 `modules/05-branding.sh` replaces the Fedora identity with Alyss. It reads
 `VERSION_ID` and `SUPPORT_END` from the Fedora base image's original
@@ -565,7 +737,7 @@ scaled and centered with their transparency preserved into all icon sizes under
 in `/usr/share/pixmaps/`. `distributor-logo.png` points to `alyss-linux.png`.
 `LOGO=alyss-linux` in `/usr/lib/os-release` makes the desktop About page show
 the Alyss Linux logo. The `Alyss Update` desktop entry uses the `alyss-alt`
-icon, which comes from the new `AlyssAlt.png`.
+icon, which comes from `AlyssAlt.png`.
 
 `fastfetch` is installed with a system config (`/etc/fastfetch/config.jsonc`)
 that uses the Alyss ASCII art from `Alyss.txt` (installed as
@@ -580,7 +752,10 @@ fastfetch all become `Alyss 46` with no other edits.
 Internal Fedora package metadata (`rpm -q fedora-release-*`) still uses the
 Fedora name for compatibility; it is not user-facing branding.
 
-## Niri
+</details>
+
+<details>
+<summary><b>🪟 Niri and Mandara</b></summary>
 
 Niri is installed from the **official Fedora repositories** (`niri` 26.04.x on
 Fedora 45), not from a COPR and not from source. `xwayland-satellite` is
@@ -591,8 +766,6 @@ For new users, `/etc/skel/.config/niri/config.kdl` includes the system config
 and Mandara's generated drop-in (`~/.config/mandara/generated/niri.kdl`).
 Users with an existing home can copy `/etc/niri/config.kdl` to
 `~/.config/niri/config.kdl` or run `mandara setup --compositor niri --autostart`.
-
-## Mandara
 
 Mandara is installed system-wide from the official **prebuilt RPM** published in
 the latest GitHub release (x86_64 and aarch64). On every build,
@@ -627,7 +800,10 @@ Required runtime packages used by Mandara are split between `modules/10-system.s
 (services, keyring, fonts, audio, network, Bluetooth) and `modules/20-niri.sh`
 (Vulkan/OpenGL, portals, Wayland stack). No build-only dependencies are present.
 
-## Kitty, Plymouth, keyrings and extra tools
+</details>
+
+<details>
+<summary><b>🧰 Kitty, Plymouth, keyrings and extra tools</b></summary>
 
 - **Kitty**: `/etc/xdg/kitty/kitty.conf` is the default config for every user.
   It includes `/etc/xdg/kitty/themes/mandara.conf`, the Mandara Corniche color
@@ -637,16 +813,20 @@ Required runtime packages used by Mandara are split between `modules/10-system.s
   `src/branding/AlyssLinux.png`. `/etc/plymouth/plymouthd.conf` selects the
   theme, `/usr/lib/dracut/dracut.conf.d/90-alyss-plymouth.conf` adds Plymouth to
   the initramfs, and `/usr/lib/bootc/kargs.d/20-plymouth.toml` sets `rhgb` and
-  `quiet`.
-- **GNOME Keyring and Seahorse**: module 18 installs `gnome-keyring`,
+  `quiet`. The initramfs is built with the theme later in module 15.
+- **Keyring and Seahorse**: module 18 installs `gnome-keyring`,
   `gnome-keyring-pam`, `libsecret` and `seahorse`. Skwir, the portals and other
   apps share the keyring, and Seahorse manages it as a system package.
 - **Distrobox and DistroShelf**: module 13 installs `distrobox`, `podman` and
   `skopeo`. DistroShelf is preinstalled from Flathub on first boot and uses the
   host Distrobox and Podman tools.
-- **Disk tools**: module 14 installs GParted and GNOME Disks for every user.
+- **Disk tools**: module 14 installs GParted, GNOME Disks and `lxpolkit` for
+  every user. GNOME Disks is the only GNOME desktop app. The build fails if
+  GDM, GNOME Shell or another GNOME desktop component is installed.
 
-## Build and usage
+</details>
+
+## 🏗️ Build and usage
 
 ```bash
 just build                       # build the generic image as localhost/alyss:latest
@@ -694,3 +874,11 @@ containers storage, see the Justfile and README instructions in the recipes):
 ```bash
 sudo bootc switch --transport containers-storage localhost/alyss:latest
 ```
+
+---
+
+<p align="center">
+  <img src="src/branding/AlyssAlt.png" width="56" alt="Alyss Alt">
+  <br>
+  <sub>Built with 💜 for Niri, Mandara Shell and the bootc model.</sub>
+</p>
