@@ -83,8 +83,12 @@ if ! grep -q '^set -ouex pipefail$' "${AKMODS_RPMS}/ublue-os/nvidia-install.sh";
     echo "ERROR: nvidia-install.sh changed; check the pipefail fix in module 16" >&2
     exit 1
 fi
-sed 's/^set -ouex pipefail$/set -ouex/' "${AKMODS_RPMS}/ublue-os/nvidia-install.sh" \
-    > "$install_script"
+# The generic image ships mesa-vulkan-drivers-freeworld for the full codecs.
+# The Universal Blue script requests Fedora's mesa-vulkan-drivers.i686, which
+# conflicts with the installed freeworld i686 package. Use freeworld there too.
+sed -e 's/^set -ouex pipefail$/set -ouex/' \
+    -e 's/mesa-vulkan-drivers\.i686/mesa-vulkan-drivers-freeworld.i686/g' \
+    "${AKMODS_RPMS}/ublue-os/nvidia-install.sh" > "$install_script"
 AKMODNV_PATH="${AKMODS_RPMS}" IMAGE_NAME=alyss MULTILIB=1 \
     bash "$install_script"
 rm -f "$install_script"
