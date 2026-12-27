@@ -27,6 +27,7 @@ done
 # Clear repository overrides left by the NVIDIA install script, then enable
 # RPM Fusion in the final image.
 rm -rf /etc/dnf/repos.override.d
+install -d -m 0755 /etc/dnf/repos.override.d
 dnf5 config-manager setopt \
     rpmfusion-free.enabled=1 \
     rpmfusion-free-updates.enabled=1 \
