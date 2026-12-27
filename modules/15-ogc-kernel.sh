@@ -27,6 +27,10 @@ mapfile -t old_kernels < <(
 if (( ${#old_kernels[@]} > 0 )); then
     dnf5 remove -y --no-autoremove "${old_kernels[@]}"
 fi
+# Generated files such as initramfs.img are not owned by an RPM and stay in
+# /usr/lib/modules after the kernel packages are removed. Remove them so only
+# the OGC kernel modules remain.
+find /usr/lib/modules -mindepth 1 -maxdepth 1 -exec rm -rf {} +
 
 # The kernel post-install hook runs dracut, and dracut fails here because /tmp
 # is a separate mount. Skip the hooks during the install and build the
