@@ -22,6 +22,17 @@ window-rule {
     clip-to-geometry true
 }
 
+window-rule {
+    match title="Alyss Updater"
+    match app-id="alyss-updater"
+    
+    open-floating true
+    min-width 736
+    max-width 736
+    min-height 736
+    max-height 736
+}
+
 binds {
     Mod+T hotkey-overlay-title="Open a Terminal: kitty" { spawn "kitty"; }
 
