@@ -1,6 +1,6 @@
 #!/bin/bash
 # Starts the No Hesi Launcher inside the Assetto Corsa Proton prefix (Steam app 244210).
-# Steam must be running.
+# Steam is started when it is closed.
 
 HERE=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 # shellcheck source=/dev/null
@@ -9,7 +9,7 @@ HERE=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 load_config
 find_game
 find_proton
-ensure_z_drive || warn "could not set the Z: drive free space to the game drive"
+ensure_steam_running || warn "Steam is not running; No Hesi Launcher may show you as offline"
 
 # Put back what can get lost between runs: the wintrust fix, Microsoft's
 # d3dcompiler_47.dll, and No Hesi UI files that CSP cached as all zeros.
@@ -84,4 +84,6 @@ fi
 # steam.exe bridge in the prefix, so the launcher sees Steam as running and
 # Steamworks reaches the real Steam client.
 proton_env
-run_with_watch "$NOHESI_EXE" "$@"
+# Steam passes its own Proton command line when this script is in the Steam
+# start options. The launcher must not receive those arguments.
+run_with_watch "$NOHESI_EXE"

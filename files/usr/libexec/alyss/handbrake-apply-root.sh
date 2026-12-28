@@ -4,6 +4,9 @@
 # setup-handbrake.sh.
 set -euo pipefail
 
+# shellcheck source=/dev/null
+. /usr/libexec/alyss/ui.sh
+
 if (( $# != 2 )); then
     echo "Usage: handbrake-apply-root.sh VENDOR_ID PRODUCT_ID" >&2
     exit 2
@@ -12,7 +15,7 @@ fi
 vid="${1,,}"
 pid="${2,,}"
 if [[ ! $vid =~ ^[0-9a-f]{4}$ || ! $pid =~ ^[0-9a-f]{4}$ ]]; then
-    echo "Error: the device ID must be two four-digit hex numbers, for example 1021 1888." >&2
+    err "The device ID must be two four-digit hex numbers, for example 1021 1888."
     exit 2
 fi
 
@@ -47,8 +50,7 @@ udevadm settle >/dev/null 2>&1 || true
 systemctl restart handbrake.service
 sleep 1
 if systemctl is-active --quiet handbrake.service; then
-    echo "Handbrake is ready for ${vid}:${pid}."
+    ok "Handbrake is ready for ${vid}:${pid}"
 else
-    echo "Error: handbrake.service did not start. Check: journalctl -u handbrake.service" >&2
-    exit 1
+    fail "handbrake.service did not start. Check: journalctl -u handbrake.service"
 fi

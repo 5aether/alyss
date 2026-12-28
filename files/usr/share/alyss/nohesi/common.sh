@@ -42,12 +42,14 @@ find_game() {
     [ -d "$lib/steamapps" ] || lib=$STEAM
 
     COMPAT="$lib/steamapps/compatdata/$APPID"
-    [ -d "$COMPAT/pfx" ] || COMPAT="$STEAM/steamapps/compatdata/$APPID"
+    if [ ! -d "$COMPAT/pfx" ] && [ -d "$STEAM/steamapps/compatdata/$APPID/pfx" ]; then
+        COMPAT="$STEAM/steamapps/compatdata/$APPID"
+    fi
     if [ -d "$COMPAT/pfx" ]; then
         PFX="$COMPAT/pfx"
     elif [ -n "${NO_HESI_ALLOW_NO_PREFIX:-}" ]; then
         # The setup commands need the game folder and the prefix path before
-        # the prefix exists, to tell the user how to create it.
+        # the prefix exists. Steam creates the prefix on the first start.
         PFX="$COMPAT/pfx"
     else
         die "Assetto Corsa's Proton prefix not found. Start Assetto Corsa from Steam once."
@@ -60,6 +62,7 @@ find_game() {
     while IFS= read -r d; do
         [ "$(readlink -f "$d")" = "$(readlink -f "$STEAM")" ] || LIBS+="${LIBS:+:}$d/steamapps"
     done < <(awk -F'"' '$2 == "path" {print $4}' "$STEAM/steamapps/libraryfolders.vdf" 2>/dev/null)
+    restore_z_drive
 }
 
 # Sets TOOL and PROTON. Alyss uses the newest installed GE-Proton release, so
@@ -85,21 +88,44 @@ find_proton() {
     [ -x "$PROTON" ] || die "Proton not found at: $PROTON. Start Assetto Corsa from Steam once with GE-Proton selected."
 }
 
-# On Alyss, / is a small read-only composefs overlay with 0 bytes free. Drive
-# Z: is a link to /, so No Hesi Launcher sees no space on Z: and stops a car or
-# traffic download with "Not enough disk space on Z:". Point Z: at a folder on
-# the game drive that links to every entry of /. All Z:\ paths still resolve,
-# and free space is the free space of that drive.
-ensure_z_drive() {
-    local farm="$PFX/drive_c/alyss-zroot" entry
-    mkdir -p "$farm" || return 1
-    for entry in /*; do
-        ln -sfn "$entry" "$farm/${entry##*/}"
-    done
-    if [ "$(readlink "$PFX/dosdevices/z:" 2>/dev/null || true)" != "../drive_c/alyss-zroot" ]; then
-        rm -f "$PFX/dosdevices/z:" 2>/dev/null || true
-        ln -sfn ../drive_c/alyss-zroot "$PFX/dosdevices/z:" || return 1
+# Older Alyss images pointed Z: at drive_c/alyss-zroot to give Z: the free
+# space of the game drive. That put a recursive link tree inside the prefix.
+# Wine expects Z: to be /, and the game library is drive S: (from
+# STEAM_COMPAT_INSTALL_PATH and STEAM_COMPAT_LIBRARY_PATHS). Put Z: back and
+# remove the old folder.
+restore_z_drive() {
+    local farm="$PFX/drive_c/alyss-zroot"
+    [ -n "${PFX:-}" ] && [ -d "$PFX/dosdevices" ] || return 0
+    rm -rf "$farm"
+    if [ "$(readlink "$PFX/dosdevices/z:" 2>/dev/null || true)" != / ]; then
+        rm -f "$PFX/dosdevices/z:"
+        ln -s / "$PFX/dosdevices/z:"
     fi
+    return 0
+}
+
+# Content Manager and No Hesi Launcher use the running Steam client. Start
+# Steam quietly when it is closed and wait until it is ready.
+ensure_steam_running() {
+    pgrep -u "$UID" -x steam >/dev/null 2>&1 && return 0
+    command -v steam >/dev/null 2>&1 || {
+        warn "Steam is not running. Start Steam and try again."
+        return 1
+    }
+    echo "Starting Steam..." >&2
+    steam -silent >/dev/null 2>&1 &
+    local i
+    for i in $(seq 1 40); do
+        sleep 1
+        if pgrep -u "$UID" -x steam >/dev/null 2>&1 &&
+            pgrep -u "$UID" -f steamwebhelper >/dev/null 2>&1; then
+            return 0
+        fi
+    done
+    pgrep -u "$UID" -x steam >/dev/null 2>&1 || {
+        warn "Steam did not start in time."
+        return 1
+    }
 }
 
 # Environment for "proton run" outside of Steam.

@@ -4,12 +4,10 @@
 # The ujust recipe runs this script as root with pkexec.
 set -uo pipefail
 
-green=$'\033[32m'
-red=$'\033[31m'
-yellow=$'\033[33m'
-cyan=$'\033[36m'
-bold=$'\033[1m'
-normal=$'\033[0m'
+# Colors and messages like alyss-update. The recipe passes the accent color
+# from the user session in ALYSS_ACCENT.
+# shellcheck source=/dev/null
+. /usr/libexec/alyss/ui.sh
 
 REQUIREMENTS_URL="https://www.easy.ac/support/articles#linux-setup"
 # These are the signing keys that EAC Linux v2 accepts as well-known.
@@ -28,23 +26,27 @@ trap 'rm -rf "$WORK"' EXIT
 PASSED=0
 FAILED=0
 SKIPPED=0
+detail() {
+    [[ -n ${1:-} ]] && printf '       %s%s%s\n' "$A_DIM" "$1" "$A_RESET"
+    return 0
+}
 pass() {
-    printf '%s[PASS]%s %s\n' "${green}${bold}" "${normal}" "$1"
-    [[ -n ${2:-} ]] && printf '       %s\n' "$2"
+    printf '  %s✓%s %s\n' "$A_GREEN" "$A_RESET" "$1"
+    detail "${2:-}"
     PASSED=$((PASSED + 1))
 }
 fail() {
-    printf '%s[FAIL]%s %s\n' "${red}${bold}" "${normal}" "$1"
-    [[ -n ${2:-} ]] && printf '       %s\n' "$2"
+    printf '  %s✗%s %s\n' "$A_RED" "$A_RESET" "$1"
+    detail "${2:-}"
     FAILED=$((FAILED + 1))
 }
 skip() {
-    printf '%s[SKIP]%s %s\n' "${yellow}${bold}" "${normal}" "$1"
-    [[ -n ${2:-} ]] && printf '       %s\n' "$2"
+    printf '  %s!%s %s\n' "$A_YELLOW" "$A_RESET" "$1"
+    detail "${2:-}"
     SKIPPED=$((SKIPPED + 1))
 }
 refuse() {
-    echo "${red}${bold}${1}${normal}" >&2
+    printf '%s✗ Error:%s %s\n' "$A_RED" "$A_RESET" "$1" >&2
     exit 1
 }
 
@@ -125,16 +127,14 @@ if openssl x509 -inform DER -in "$UBLUE_CERT" -out "$UBLUE_PEM" 2>/dev/null; the
     UBLUE_PEM_OK=1
 fi
 
-echo "${bold}Easy Anti-Cheat Linux v2 readiness check${normal}"
-echo "Requirements: ${REQUIREMENTS_URL}"
-echo
+banner "Alyss Anti-cheat check" "Easy Anti-Cheat Linux v2 readiness check."
+note "Requirements: ${REQUIREMENTS_URL}"
 
 # --set-kargs and --unset-kargs run all checks first, then change the kernel
 # options for the next boot.
 ACTION=${1:-}
 if [[ -n $ACTION && $ACTION != --set-kargs && $ACTION != --unset-kargs ]]; then
-    echo "${red}${bold}Unknown option '${ACTION}'.${normal} Use --set-kargs, --unset-kargs, or no option to run the check." >&2
-    exit 1
+    refuse "Unknown option '${ACTION}'. Use --set-kargs, --unset-kargs, or no option to run the check."
 fi
 EAC_KARGS=(lockdown=integrity iommu.passthrough=0 intel_iommu=on sysctl.kernel.kexec_load_disabled=1)
 CONFLICTING_KARGS=(iommu=pt iommu.passthrough=1 amd_iommu=pt lockdown=confidentiality)
@@ -217,36 +217,36 @@ kargs_action() {
         refuse "Can't set EAC's kernel arguments. The IOMMU is turned off with ${IOMMU_OFF[*]}, which is usually there because this hardware has trouble with it on. If you're sure it's safe, run 'rpm-ostree kargs$(printf ' --delete-if-present=%s' "${IOMMU_OFF[@]}")', reboot, then run this again."
     fi
     (( REBOOT_PENDING )) && reboot_note=" Reboot to apply the pending kernel arguments."
-    (( ${#KARGS_KEPT[@]} )) && echo "Keeping ${KARGS_KEPT[*]}, which VFIO passthrough needs."
+    (( ${#KARGS_KEPT[@]} )) && note "Keeping ${KARGS_KEPT[*]}, which VFIO passthrough needs."
     if (( ! ${#KARGS_FIX[@]} )); then
         if [[ $ACTION == --set-kargs ]]; then
-            echo "EAC's kernel arguments are already set.${reboot_note}"
+            ok "EAC's kernel arguments are already set.${reboot_note}"
         elif (( ${#KARGS_KEPT[@]} )); then
-            echo "None of EAC's other kernel arguments are set.${reboot_note}"
+            ok "None of EAC's other kernel arguments are set.${reboot_note}"
         else
-            echo "None of EAC's kernel arguments are set.${reboot_note}"
+            ok "None of EAC's kernel arguments are set.${reboot_note}"
         fi
         exit 0
     fi
     prompt="Set EAC's kernel arguments? [y/N] "
     [[ $ACTION == --unset-kargs ]] && prompt="Remove EAC's kernel arguments? EAC Linux v2 games won't run without them. [y/N] "
-    echo "This will run: rpm-ostree kargs ${KARGS_FIX[*]}"
+    cmd "rpm-ostree kargs ${KARGS_FIX[*]}"
     if [[ " ${KARGS_FIX[*]} " == *" --append-if-missing=lockdown=integrity "* ]]; then
-        echo "Lockdown also turns off hibernation, and blocks tools that write to /dev/mem, /dev/port or CPU registers, like undervolting and some fan control tools."
+        note "Lockdown also turns off hibernation, and blocks tools that write to /dev/mem, /dev/port or CPU registers, like undervolting and some fan control tools."
     fi
-    printf '%s' "$prompt"
+    printf '%s%s%s' "$A_BOLD" "$prompt" "$A_RESET"
     local reply=""
     read -r reply
     # When there is no terminal, print a newline after the prompt.
     [[ -t 0 ]] || echo
     if [[ ! ${reply,,} =~ ^y(es)?$ ]]; then
-        echo "Cancelled. Nothing was changed."
+        note "Cancelled. Nothing was changed."
         exit 0
     fi
     rpm-ostree kargs "${KARGS_FIX[@]}" || refuse "rpm-ostree couldn't change the kernel arguments. Nothing was changed."
-    echo "Done. Reboot to apply, then run 'ujust check-anticheat' to check."
+    ok "Done. Reboot to apply, then run 'ujust check-anticheat' to check."
     if [[ $ACTION == --set-kargs ]]; then
-        echo "If it doesn't boot, hold Shift or press Esc as it starts to open the boot menu, pick the previous entry, then run 'ujust check-anticheat --unset-kargs'."
+        note "If it doesn't boot, hold Shift or press Esc as it starts to open the boot menu, pick the previous entry, then run 'ujust check-anticheat --unset-kargs'."
     fi
     exit 0
 }
@@ -619,10 +619,10 @@ fi
 echo
 TOTAL=$((PASSED + FAILED + SKIPPED))
 if (( FAILED )); then
-    echo "${red}${bold}${FAILED} of ${TOTAL} checks failed.${normal} Fix the items above, then reboot and run 'ujust check-anticheat' again."
-    echo "Kernel argument changes take effect after a reboot."
+    printf '%s✗ %s of %s checks failed.%s Fix the items above, then reboot and run 'ujust check-anticheat' again.\n' "$A_RED" "$FAILED" "$TOTAL" "$A_RESET"
+    note "Kernel argument changes take effect after a reboot."
 else
-    echo "${green}${bold}All ${TOTAL} checks passed.${normal} This system meets the EAC Linux v2 requirements."
+    printf '%s✓ All %s checks passed.%s This system meets the EAC Linux v2 requirements.\n' "$A_GREEN" "$TOTAL" "$A_RESET"
 fi
 
 if [[ -n $ACTION ]]; then
@@ -632,9 +632,9 @@ fi
 if [[ -z $(set_kargs_blocker) ]] && plan_kargs --set-kargs && (( ! ${#IOMMU_OFF[@]} )); then
     if (( ${#KARGS_FIX[@]} )); then
         echo
-        echo "To set the kernel arguments EAC needs, run ${cyan}${bold}ujust check-anticheat --set-kargs${normal}"
+        echo "To set the kernel arguments EAC needs, run ${A_ACCENT}${A_BOLD}ujust check-anticheat --set-kargs${A_RESET}"
     elif (( REBOOT_PENDING )); then
         echo
-        echo "EAC's kernel arguments are set for the next boot. Reboot to apply them."
+        note "EAC's kernel arguments are set for the next boot. Reboot to apply them."
     fi
 fi

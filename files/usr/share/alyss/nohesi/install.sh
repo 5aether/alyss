@@ -4,6 +4,8 @@
 #   ./install.sh              copy into ~/.local (or PREFIX)
 #   ./install.sh --content-manager-only
 #                             install only Content Manager, no No Hesi Launcher
+#   ./install.sh --no-hesi-only
+#                             install only No Hesi Launcher, no Content Manager
 #   ./install.sh --link       link to this folder instead of copying (for development)
 #   ./install.sh --desktop    also put the shortcuts on the desktop
 #   ./install.sh --uninstall  remove what an install added
@@ -21,13 +23,14 @@ APPDIR=$PREFIX/share/applications
 ICONDIR=$PREFIX/share/icons/hicolor
 DESKDIR=$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")
 
-link=0 desktop=0 uninstall=0 cm_only=0
+link=0 desktop=0 uninstall=0 cm_only=0 nohesi_only=0
 for arg; do
     case $arg in
         --link) link=1 ;;
         --desktop) desktop=1 ;;
         --uninstall) uninstall=1 ;;
         --content-manager-only) cm_only=1 ;;
+        --no-hesi-only) nohesi_only=1 ;;
         -h|--help) sed -n '2,/^set /{/^#/s/^# \{0,1\}//p}' "$0"; exit 0 ;;
         *) echo "Unknown option: $arg (see --help)" >&2; exit 2 ;;
     esac
@@ -37,6 +40,10 @@ if [ $cm_only = 1 ]; then
     COMMANDS="ac-content-manager"
     DESKTOP_COMMANDS="ac-content-manager"
     FILES="$COMMANDS common.sh nohesi-repair nh_repair.py"
+elif [ $nohesi_only = 1 ]; then
+    COMMANDS="nohesi-launcher"
+    DESKTOP_COMMANDS="nohesi-launcher"
+    FILES="$COMMANDS common.sh wv2shim.exe nohesi-repair nh_repair.py"
 else
     COMMANDS="nohesi-launcher ac-content-manager"
     # Content Manager is optional for No Hesi. Put only the No Hesi Launcher on
@@ -166,14 +173,7 @@ mkdir -p "$APPDIR"
 for c in $COMMANDS; do
     icon=$c
     compgen -G "$ICONDIR/*/apps/$c.png" >/dev/null || icon=applications-games
-    # Content Manager replaces AssettoCorsa.exe, so the shortcut opens Assetto
-    # Corsa in Steam, which then starts Content Manager.
-    if [ "$c" = ac-content-manager ]; then
-        exec_line='Exec=steam -applaunch 244210'
-    else
-        exec_line="Exec=\"$BINDIR/$c\""
-    fi
-    sed -e "s|^Exec=.*|$exec_line|" -e "s|^Icon=.*|Icon=$icon|" \
+    sed -e "s|^Exec=.*|Exec=\"$BINDIR/$c\"|" -e "s|^Icon=.*|Icon=$icon|" \
         "$SRC/$c.desktop" > "$APPDIR/$c.desktop"
     chmod 644 "$APPDIR/$c.desktop"
     if [ $desktop = 1 ]; then

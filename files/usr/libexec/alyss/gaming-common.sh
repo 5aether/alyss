@@ -8,39 +8,13 @@ CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/alyss-gaming"
 # shellcheck source=/dev/null
 . "$NO_HESI_DIR/common.sh"
 
-# Colors like alyss-update, when the output is a terminal. NO_COLOR turns them off.
-if [[ -t 1 && -z ${NO_COLOR:-} ]]; then
-    A_ACCENT=$'\033[38;2;180;120;240m'
-    A_BOLD=$'\033[1m'
-    A_DIM=$'\033[2m'
-    A_GREEN=$'\033[38;2;120;220;150m'
-    A_RED=$'\033[38;2;255;120;120m'
-    A_YELLOW=$'\033[38;2;245;200;120m'
-    A_RESET=$'\033[0m'
-else
-    A_ACCENT='' A_BOLD='' A_DIM='' A_GREEN='' A_RED='' A_YELLOW='' A_RESET=''
-fi
-
-banner() {
-    local title=$1 subtitle=${2:-}
-    printf '%s✦%s %s%s%s\n' "$A_ACCENT" "$A_RESET" "$A_BOLD$A_ACCENT" "$title" "$A_RESET"
-    if [[ -n $subtitle ]]; then
-        printf '  %s%s%s\n' "$A_DIM" "$subtitle" "$A_RESET"
-    fi
-    printf '\n'
-}
-
-step() { printf '\n%s▸ %s%s\n' "$A_BOLD" "$*" "$A_RESET"; }
-note() { printf '  %s•%s %s\n' "$A_DIM" "$A_RESET" "$*"; }
-ok() { printf '  %s✓%s %s\n' "$A_GREEN" "$A_RESET" "$*"; }
-warn() { printf '  %s!%s %s\n' "$A_YELLOW" "$A_RESET" "$*" >&2; }
-fail() {
-    printf '%s✗ Error:%s %s\n' "$A_RED" "$A_RESET" "$*" >&2
-    exit 1
-}
+# Colors and messages like alyss-update.
+# shellcheck source=/dev/null
+. /usr/libexec/alyss/ui.sh
 
 # Find Steam and the Assetto Corsa folder found in libraryfolders.vdf. The
-# prefix can be missing here; the setup commands check it next.
+# prefix can be missing here; the setup asks the user to start Assetto Corsa
+# from Steam and create it next.
 find_steam_or_fail() {
     load_config
     if ! (NO_HESI_ALLOW_NO_PREFIX=1 find_game) >/dev/null 2>&1; then
@@ -59,67 +33,114 @@ check_ac_or_fail() {
     ok "Assetto Corsa: $GAME"
 }
 
-# The prefix counts as ready when Proton finished its first start: the registry
-# files are written, the system folder and the user folder exist, and the
-# Proton name is recorded. pfx.lock is not a sign of a run: Proton leaves it in
-# compatdata for good after it creates the prefix.
-prefix_state() {
-    if [[ ! -d $PFX ]]; then
-        printf 'missing\n'
-    elif [[ ! -w $PFX ||
-            ! -f $PFX/system.reg || ! -f $PFX/user.reg ||
-            ! -f $PFX/drive_c/windows/system32/kernel32.dll ||
-            ! -d $PFX/drive_c/users/steamuser ||
-            ( ! -f $COMPAT/version && ! -f $COMPAT/config_info ) ]]; then
-        printf 'incomplete\n'
-    else
-        printf 'ready\n'
-    fi
+# Read the prefix paths again after the user started Assetto Corsa from Steam.
+reload_paths() {
+    NO_HESI_ALLOW_NO_PREFIX=1 find_game
 }
 
-# The best way to make the first-start prefix: wait for the Assetto Corsa main
-# menu, not only for the 244210 folder. Proton writes the folder early and
-# still sets up the prefix and its fixes while the game starts.
-print_prefix_help() {
-    local state=$1 proton=${PROTON_TOOL:-the latest GE-Proton}
-    printf '\n%sThe Assetto Corsa prefix (244210) is not ready yet.%s\n' "$A_YELLOW" "$A_RESET"
-    if [[ $state == missing ]]; then
-        printf '  The folder does not exist: %s\n' "$COMPAT"
-    else
-        printf '  The folder exists, but the first start is not complete: %s\n' "$COMPAT"
-    fi
-    printf '\nDo this once:\n'
-    printf '  1. Open Steam.\n'
-    printf '  2. Right-click Assetto Corsa > Properties > Compatibility.\n'
-    printf '     Turn on "Force the use of a specific Steam Play compatibility tool"\n'
-    printf '     and choose %s.\n' "$proton"
-    printf '  3. Click Play. If Proton GE opens a window for its fixes, click OK and wait.\n'
-    printf '  4. Wait until the Assetto Corsa main menu appears.\n'
-    printf '     Do not stop when only the 244210 folder appears: Proton still sets up\n'
-    printf '     the prefix and downloads its files while the game starts.\n'
-    printf '  5. Close the game, then close Steam completely.\n'
-    printf '  6. Run this ujust command again.\n\n'
+# A prefix folder exists (complete or not).
+prefix_present() {
+    [[ -n ${COMPAT:-} && -d "$COMPAT/pfx" ]]
 }
 
-# Stop with the instructions when the prefix is not ready. Returns 1 and the
-# caller exits with that status.
-check_prefix_ready() {
-    local state proton
-    state=$(prefix_state)
-    if [[ $state == ready ]]; then
-        ok "Assetto Corsa prefix (244210): $PFX"
-        return 0
+# Proton started in the prefix: the files a first start creates are there.
+prefix_ready() {
+    [[ -n ${PFX:-} && -f "$PFX/system.reg" && -d "$PFX/drive_c/windows/system32" &&
+       -d "$PFX/drive_c/users/steamuser" ]]
+}
+
+# The Proton tool that last ran the prefix, from config_info line 2 (the font
+# folder of the tool). Older GE-Proton builds wrote the tool name to version.
+prefix_proton_tool() {
+    local path="" ver=""
+    if [[ -f $COMPAT/config_info ]]; then
+        path=$(sed -n '2p' "$COMPAT/config_info" 2>/dev/null | tr -d '\r')
+        path=${path%/files/share/fonts/}
+        path=${path%/files/share/fonts}
+        if [[ -n $path && $path == */* ]]; then
+            basename "$path"
+            return 0
+        fi
     fi
-    print_prefix_help "$state"
+    if [[ -f $COMPAT/version ]]; then
+        ver=$(tr -d '\r\n' < "$COMPAT/version" 2>/dev/null)
+        if [[ $ver == GE-Proton* || $ver == Proton-GE* ]]; then
+            printf '%s\n' "$ver"
+            return 0
+        fi
+    fi
     return 1
 }
 
-ensure_z_drive_setup() {
-    if ensure_z_drive; then
-        ok "Drive Z: shows the free space of the game drive"
-    else
-        warn "Could not set the free space of drive Z: to the game drive"
+# True when the prefix was last used with the newest GE-Proton release.
+prefix_uses_latest_proton() {
+    local tool
+    tool=$(prefix_proton_tool) || return 1
+    [[ $tool == "$PROTON_TOOL" || $tool == "$PROTON_TOOL"-* ]]
+}
+
+delete_prefix() {
+    if [[ -z ${COMPAT:-} || $COMPAT != */compatdata/$APPID ]]; then
+        warn "The Assetto Corsa prefix folder was not found."
+        return 1
     fi
+    note "Deleting the Assetto Corsa prefix: $COMPAT"
+    if ! rm -rf "$COMPAT"; then
+        warn "Could not delete $COMPAT"
+        return 1
+    fi
+    ok "The Assetto Corsa prefix is deleted. The game files are still there."
+}
+
+# Wait for the user to press Enter. "q" or "quit" stops the installer.
+wait_enter() {
+    local answer=""
+    printf '  Press Enter when this is done (or type q to quit): '
+    if ! read -r answer; then
+        printf '\n'
+        return 1
+    fi
+    case ${answer,,} in
+        q|quit) return 1 ;;
+    esac
+    return 0
+}
+
+print_steam_launch_steps() {
+    printf '\n  Do these steps now:\n'
+    printf '    1. Open Steam.\n'
+    printf '    2. Right-click Assetto Corsa, then click Properties, then Compatibility.\n'
+    printf '    3. Select %s.\n' "$PROTON_TOOL"
+    printf '    4. Click Play. Wait for the Assetto Corsa main menu.\n'
+    printf '    5. Close the game. Then exit Steam completely (Steam > Exit).\n'
+}
+
+# The user creates the prefix with the newest GE-Proton in Steam. Wait until
+# the prefix is ready and uses that GE-Proton.
+wait_for_steam_prefix() {
+    local detected
+    while true; do
+        print_steam_launch_steps
+        if ! wait_enter; then
+            printf '\nStopped. Run this command again when the prefix is ready.\n'
+            exit 1
+        fi
+        reload_paths || fail "Steam or Assetto Corsa was not found."
+        if ! prefix_ready; then
+            warn "The Assetto Corsa prefix is not there yet: $PFX"
+            note "Start Assetto Corsa from Steam, wait for the main menu, close the game and close Steam."
+            continue
+        fi
+        if ! prefix_uses_latest_proton; then
+            detected=$(prefix_proton_tool || true)
+            warn "Steam started Assetto Corsa with ${detected:-another Proton}, not $PROTON_TOOL."
+            note "In Steam, select $PROTON_TOOL for Assetto Corsa in Properties > Compatibility."
+            continue
+        fi
+        ok "Assetto Corsa prefix (244210): $PFX"
+        ok "The prefix uses $PROTON_TOOL"
+        return 0
+    done
 }
 
 latest_geproton_tag() {
@@ -172,7 +193,7 @@ nh_proton_run() {
     shift
     proton_env
     (
-        cd "$PFX/drive_c/users/steamuser" || exit 1
+        cd "$PFX/drive_c/users/steamuser" 2>/dev/null || cd "$COMPAT" || exit 1
         "$PROTON" run "$(unix_to_win_path "$exe")" "$@"
     )
 }
@@ -592,14 +613,25 @@ close_steam() {
     return 0
 }
 
+latest_localconfig() {
+    find "$STEAM/userdata" -mindepth 3 -maxdepth 3 -path '*/config/localconfig.vdf' \
+        -printf '%T@ %p\n' 2>/dev/null | sort -nr | head -1 | cut -d' ' -f2- || true
+}
+
+get_steam_launch_options() {
+    local lc
+    lc=$(latest_localconfig)
+    [[ -n $lc ]] || return 1
+    python3 "$NO_HESI_DIR/vdf_set.py" get-launch-options "$lc" "$APPID" 2>/dev/null || true
+}
+
 apply_steam_settings() {
     local launch=$1 keep_nohesi=${2:-0}
     local cfg="$STEAM/config/config.vdf" lc="" out rc=0 tool_name
     tool_name=$(proton_compat_name)
 
     close_steam || return 1
-    lc=$(find "$STEAM/userdata" -mindepth 3 -maxdepth 3 -path '*/config/localconfig.vdf' \
-        -printf '%T@ %p\n' 2>/dev/null | sort -nr | head -1 | cut -d' ' -f2- || true)
+    lc=$(latest_localconfig)
     if [[ -f $cfg ]]; then
         if out=$(python3 "$NO_HESI_DIR/vdf_set.py" set-compat-tool "$cfg" "$APPID" "$tool_name" 2>&1); then
             ok "Steam: Assetto Corsa uses $tool_name ($out)"

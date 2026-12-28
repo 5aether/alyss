@@ -40,6 +40,12 @@ XDG_CONFIG_HOME=/etc/skel/.config \
 XDG_DATA_HOME=/etc/skel/.local/share \
     mandara setup --compositor niri --autostart
 
+# Create the default user folders (Desktop, Documents, Downloads, ...) and
+# /etc/skel/.config/user-dirs.dirs for new users. The xdg-user-dirs package is
+# only needed during the build; module 90 removes it.
+LANG=en_US.UTF-8 HOME=/etc/skel XDG_CONFIG_HOME=/etc/skel/.config \
+    xdg-user-dirs-update
+
 # Remove setup files that new users should not get.
 rm -rf /etc/skel/.cache /etc/skel/.local/state \
     /etc/skel/.local/share/mandara/doctor-backups

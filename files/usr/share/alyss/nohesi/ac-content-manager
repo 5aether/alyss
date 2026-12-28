@@ -10,7 +10,7 @@ HERE=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 load_config
 find_game
 find_proton   # the same build as nohesi-launcher, so both share one wineserver
-ensure_z_drive || warn "could not set the Z: drive free space to the game drive"
+ensure_steam_running || warn "Steam is not running; Content Manager may not start the game"
 
 if [ -x "$HERE/nohesi-repair" ]; then
     "$HERE/nohesi-repair" --quick --quiet ||
@@ -22,4 +22,6 @@ CM="$GAME/AssettoCorsa.exe"
 
 proton_env
 cd "$GAME" || exit 1
-run_with_watch "$CM" "$@"
+# Steam passes its own Proton command line when this script is in the Steam
+# start options. Content Manager must not receive those arguments.
+run_with_watch "$CM"

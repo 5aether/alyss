@@ -3,6 +3,15 @@
 # build-only files so the final image is small and immutable.
 set -euo pipefail
 
+# xdg-user-dirs was only needed during the build to create the default user
+# folders in /etc/skel. Remove the package so its command, autostart entry,
+# service and translations are not shipped.
+dnf5 remove -y --no-autoremove xdg-user-dirs
+if rpm -q xdg-user-dirs >/dev/null 2>&1; then
+    echo "ERROR: the xdg-user-dirs package is still installed" >&2
+    exit 1
+fi
+
 # No package repositories in the final image. Updates come from the bootc
 # image. Module 12 and module 16 use repositories only during the build.
 for dir in /etc/yum.repos.d /usr/share/dnf5/repos.d; do

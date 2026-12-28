@@ -2,28 +2,14 @@
 # Install the latest GE-Proton release from GitHub into Steam.
 set -uo pipefail
 
+# shellcheck source=/dev/null
+. /usr/libexec/alyss/ui.sh
+
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/alyss-proton-ge"
 
-if [[ -t 1 && -z ${NO_COLOR:-} ]]; then
-    A_ACCENT=$'\033[38;2;180;120;240m'
-    A_BOLD=$'\033[1m'
-    A_GREEN=$'\033[38;2;120;220;150m'
-    A_YELLOW=$'\033[38;2;245;200;120m'
-    A_RESET=$'\033[0m'
-else
-    A_ACCENT='' A_BOLD='' A_GREEN='' A_YELLOW='' A_RESET=''
-fi
+banner "Alyss GE-Proton installer" "Install the latest GE-Proton release from GitHub into Steam."
 
-note() { printf '  • %s\n' "$*"; }
-ok() { printf '  %s✓%s %s\n' "$A_GREEN" "$A_RESET" "$*"; }
-warn() { printf '  %s!%s %s\n' "$A_YELLOW" "$A_RESET" "$*" >&2; }
-fail() {
-    printf '  ✗ Error: %s\n' "$*" >&2
-    exit 1
-}
-
-printf '%s✦%s %s%sAlyss GE-Proton installer%s\n\n' \
-    "$A_ACCENT" "$A_RESET" "$A_BOLD$A_ACCENT" "" "$A_RESET"
+step "Checks"
 
 # Find the native Steam client folder.
 for d in "$HOME/.steam/root" "$HOME/.steam/steam" "$HOME/.local/share/Steam"; do
@@ -42,6 +28,7 @@ TAG="${url##*/}"
 if [[ -z $TAG || $TAG == latest || ! $TAG =~ ^GE-Proton[0-9A-Za-z._-]+$ ]]; then
     fail "Could not find the latest GE-Proton release. Check the network connection."
 fi
+ok "Latest release: $TAG"
 
 DEST="$STEAM/compatibilitytools.d"
 TOOL="$DEST/$TAG"
@@ -49,6 +36,8 @@ if [[ -x $TOOL/proton ]]; then
     ok "$TAG is already installed: $TOOL"
     exit 0
 fi
+
+step "Install $TAG"
 
 mkdir -p "$CACHE" "$DEST"
 tgz="$CACHE/$TAG-x86_64.tar.gz"
@@ -73,4 +62,4 @@ fi
 rm -f "$tgz"
 [[ -x $TOOL/proton ]] || fail "$TAG was not installed correctly."
 ok "$TAG is installed: $TOOL"
-printf '\nRestart Steam and select %s for Assetto Corsa in Properties > Compatibility.\n' "$TAG"
+note "Restart Steam and select $TAG for Assetto Corsa in Properties > Compatibility."

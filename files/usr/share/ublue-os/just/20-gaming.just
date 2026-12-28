@@ -1,13 +1,13 @@
-# Install Content Manager, Custom Shaders Patch 0.3.1 and .NET Framework 4.8 for Assetto Corsa. Steam and Assetto Corsa must be installed.
 alias setup-content-manager := setup-contentmanager
 alias setup-no-hesi := setup-nohesi
 
+# Install Content Manager, Custom Shaders Patch 0.3.1 and .NET Framework 4.8 for Assetto Corsa. It works alone or together with setup-nohesi. Steam and Assetto Corsa must be installed.
 [group("gaming")]
 setup-contentmanager:
     #!/usr/bin/bash
     exec /usr/libexec/alyss/setup-content-manager.sh
 
-# Install No Hesi Launcher, WebView2 and the fixes for Assetto Corsa. Steam and Assetto Corsa must be installed.
+# Install No Hesi Launcher, WebView2 and the fixes for Assetto Corsa. It works alone or together with setup-contentmanager. Steam and Assetto Corsa must be installed.
 [group("gaming")]
 setup-nohesi:
     #!/usr/bin/bash

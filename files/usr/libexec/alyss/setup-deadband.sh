@@ -2,6 +2,9 @@
 # Install Deadband for supported controllers and mice and add its udev rules.
 set -uo pipefail
 
+# shellcheck source=/dev/null
+. /usr/libexec/alyss/ui.sh
+
 DEADBAND_API="https://api.github.com/repos/broroeror/deadband/releases/latest"
 DEADBAND_FALLBACK="https://github.com/broroeror/deadband/releases/download/v0.9.1/Deadband-0.9.1-x86_64.AppImage"
 DEADBAND_RAW="https://raw.githubusercontent.com/broroeror/deadband/main"
@@ -10,16 +13,10 @@ DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
-fail() {
-    printf 'Error: %s\n' "$*" >&2
-    exit 1
-}
-note() { printf '  %s\n' "$*"; }
-ok() { printf '  [OK] %s\n' "$*"; }
-warn() { printf '  [NOTE] %s\n' "$*" >&2; }
+banner "Alyss Deadband setup" "Install Deadband for supported controllers and mice and add its device access rules."
+note "You will be asked for the admin password once."
 
-printf 'This installs Deadband, a setup app for supported controllers and mice.\n'
-printf 'It also adds the device access rules. You will be asked for the admin password once.\n'
+step "Download"
 
 mkdir -p "$CACHE" "$DATA/deadband" "$HOME/.local/bin" \
     "$DATA/applications" "$DATA/icons/hicolor/256x256/apps"
@@ -45,6 +42,8 @@ if [[ $(head -c 4 "$CACHE/Deadband.AppImage" | od -An -tx1 | tr -d ' \n') != "7f
     rm -f "$CACHE/Deadband.AppImage"
     fail "The Deadband download is not a valid AppImage file."
 fi
+
+step "Install Deadband"
 install -m 0755 "$CACHE/Deadband.AppImage" "$DATA/deadband/Deadband.AppImage" ||
     fail "Could not install Deadband."
 ok "Deadband is installed in $DATA/deadband"
@@ -78,7 +77,9 @@ fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
     gtk-update-icon-cache -f -t "$DATA/icons/hicolor" >/dev/null 2>&1 || true
 fi
+ok "The deadband command and menu entry are installed"
 
+step "Device access rules"
 rules=(
     "70-gamesir.rules"
     "packaging/udev/70-deadband-g502x.rules"
@@ -98,7 +99,8 @@ done
 
 status=0
 if (( ${#rule_paths[@]} > 0 )); then
-    if pkexec /usr/libexec/alyss/deadband-apply-root.sh "${rule_paths[@]}"; then
+    if pkexec /usr/bin/env ALYSS_COLOR="$A_COLOR" ALYSS_ACCENT="$A_RGB" \
+        /usr/libexec/alyss/deadband-apply-root.sh "${rule_paths[@]}"; then
         ok "The device access rules are installed"
     else
         warn "The device access rules were not installed. Run this command again to try them."
@@ -110,6 +112,6 @@ else
 fi
 
 rm -rf "$CACHE"
-printf '\nDeadband is ready. Start it from the app menu or with: deadband\n'
-printf 'Unplug and reconnect your controller or mouse once before you use it.\n'
+printf '\n%s✓ Deadband is ready.%s Start it from the app menu or with: deadband\n' "$A_GREEN" "$A_RESET"
+note "Unplug and reconnect your controller or mouse once before you use it."
 exit "$status"

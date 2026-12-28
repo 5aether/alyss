@@ -3,14 +3,13 @@
 # available from boot, even when the handbrake is not connected.
 set -uo pipefail
 
-fail() {
-    printf 'Error: %s\n' "$*" >&2
-    exit 1
-}
+# shellcheck source=/dev/null
+. /usr/libexec/alyss/ui.sh
 
-printf 'This sets up your USB handbrake as a joystick named Handbrake.\n'
-printf 'The joystick stays on from boot, even when the handbrake is not connected.\n'
-printf 'Pick your handbrake from the USB device list.\n'
+banner "Alyss Handbrake setup" "Set up a USB handbrake as a joystick named Handbrake."
+note "The joystick stays on from boot, even when the handbrake is not connected."
+
+step "USB device"
 
 usb_list=$(lsusb 2>/dev/null || true)
 if [[ -z $usb_list ]]; then
@@ -29,47 +28,53 @@ if [[ -n $device ]]; then
         fail "${device} is not in the USB device list. Connect the handbrake and check the ID."
     fi
 else
-    printf '\nUSB devices:\n%s\n' "$usb_list"
+    note "USB devices:"
+    while IFS= read -r line; do
+        printf '    %s%s%s\n' "$A_DIM" "$line" "$A_RESET"
+    done <<<"$usb_list"
     while true; do
-        printf '\nType the ID of your handbrake (for example 1021:1888): '
+        printf '\n  %sType the ID of your handbrake (for example 1021:1888):%s ' "$A_BOLD" "$A_RESET"
         if ! read -r device; then
-            printf '\nCancelled.\n'
+            printf '\n'
+            note "Cancelled."
             exit 1
         fi
         device="${device//[[:space:]]/}"
         device="${device,,}"
         if [[ ! $device =~ ^[0-9a-f]{4}:[0-9a-f]{4}$ ]]; then
-            printf 'That is not a device ID. Use four hex digits, a colon, then four hex digits.\n'
+            warn "That is not a device ID. Use four hex digits, a colon, then four hex digits."
             continue
         fi
         if grep -qi "ID ${device}" <<<"$usb_list"; then
             break
         fi
-        printf 'That ID is not in the USB list. Check the list and try again.\n'
+        warn "That ID is not in the USB list. Check the list and try again."
     done
 fi
 
-printf '\nHandbrake will use the USB device %s.\n' "$device"
-printf 'Set it up now? [Y/n] '
+ok "Handbrake USB device: $device"
+printf '  %sSet it up now?%s [Y/n] ' "$A_BOLD" "$A_RESET"
 answer=""
 read -r answer || answer="n"
 if [[ ${answer,,} == n* ]]; then
-    printf 'Cancelled.\n'
+    note "Cancelled. Nothing was changed."
     exit 0
 fi
 
+step "Apply the setup"
 vid="${device%%:*}"
 pid="${device##*:}"
-if ! pkexec /usr/libexec/alyss/handbrake-apply-root.sh "$vid" "$pid"; then
+if ! pkexec /usr/bin/env ALYSS_COLOR="$A_COLOR" ALYSS_ACCENT="$A_RGB" \
+    /usr/libexec/alyss/handbrake-apply-root.sh "$vid" "$pid"; then
     fail "The setup did not finish. Read the message above and try again."
 fi
 
 sleep 1
 if grep -qa 'Name="Handbrake"' /proc/bus/input/devices 2>/dev/null; then
-    printf '\nDone. The Handbrake joystick is active.\n'
+    ok "The Handbrake joystick is active"
 else
-    printf '\nThe rule is installed, but the Handbrake joystick is not visible yet.\n'
-    printf 'Check the service with: systemctl status handbrake.service\n'
+    warn "The rule is installed, but the Handbrake joystick is not visible yet."
+    note "Check the service with: systemctl status handbrake.service"
 fi
-printf 'In Assetto Corsa open Options > Controls > Handbrake and pull the lever.\n'
-printf 'Choose Handbrake axis X. If the brake works backwards, turn on Invert.\n'
+note "In Assetto Corsa open Options > Controls > Handbrake and pull the lever."
+note "Choose Handbrake axis X. If the brake works backwards, turn on Invert."
