@@ -35,9 +35,13 @@ done
 
 if [ $cm_only = 1 ]; then
     COMMANDS="ac-content-manager"
+    DESKTOP_COMMANDS="ac-content-manager"
     FILES="$COMMANDS common.sh nohesi-repair nh_repair.py"
 else
     COMMANDS="nohesi-launcher ac-content-manager"
+    # Content Manager is optional for No Hesi. Put only the No Hesi Launcher on
+    # the desktop when No Hesi is installed without it.
+    DESKTOP_COMMANDS="nohesi-launcher"
     FILES="$COMMANDS common.sh wv2shim.exe nohesi-repair nh_repair.py"
 fi
 
@@ -51,6 +55,9 @@ if [ $uninstall = 1 ]; then
         rm -fv "$APPDIR/$c.desktop" "$DESKDIR/$c.desktop"
         rm -fv "$ICONDIR"/*/apps/"$c".png
     done
+    if [ $cm_only = 0 ]; then
+        rm -fv "$DESKDIR/nohesi-launcher.desktop"
+    fi
     rm -fv "$BINDIR/nohesi-repair"
     rm -rfv "$LIBDIR"
     exit 0
@@ -163,10 +170,14 @@ for c in $COMMANDS; do
         "$SRC/$c.desktop" > "$APPDIR/$c.desktop"
     chmod 644 "$APPDIR/$c.desktop"
     if [ $desktop = 1 ]; then
-        mkdir -p "$DESKDIR"
-        install -m 755 "$APPDIR/$c.desktop" "$DESKDIR/$c.desktop"
-        # GNOME only starts desktop launchers that are marked as trusted.
-        gio set "$DESKDIR/$c.desktop" metadata::trusted true 2>/dev/null || true
+        case " $DESKTOP_COMMANDS " in
+            *" $c "*)
+                mkdir -p "$DESKDIR"
+                install -m 755 "$APPDIR/$c.desktop" "$DESKDIR/$c.desktop"
+                # GNOME only starts desktop launchers that are marked as trusted.
+                gio set "$DESKDIR/$c.desktop" metadata::trusted true 2>/dev/null || true
+                ;;
+        esac
     fi
 done
 if command -v update-desktop-database >/dev/null 2>&1; then

@@ -43,8 +43,15 @@ find_game() {
 
     COMPAT="$lib/steamapps/compatdata/$APPID"
     [ -d "$COMPAT/pfx" ] || COMPAT="$STEAM/steamapps/compatdata/$APPID"
-    [ -d "$COMPAT/pfx" ] || die "Assetto Corsa's Proton prefix not found. Start Assetto Corsa from Steam once."
-    PFX="$COMPAT/pfx"
+    if [ -d "$COMPAT/pfx" ]; then
+        PFX="$COMPAT/pfx"
+    elif [ -n "${NO_HESI_ALLOW_NO_PREFIX:-}" ]; then
+        # The setup commands need the game folder and the prefix path before
+        # the prefix exists, to tell the user how to create it.
+        PFX="$COMPAT/pfx"
+    else
+        die "Assetto Corsa's Proton prefix not found. Start Assetto Corsa from Steam once."
+    fi
     GAME="$lib/steamapps/common/assettocorsa"
 
     # The steamapps folder of every library except the Steam folder,
@@ -111,6 +118,9 @@ proton_env() {
     # No Hesi Launcher does not find Assetto Corsa in another library.
     [ -z "$LIBS" ] || export STEAM_COMPAT_LIBRARY_PATHS="$LIBS"
     export STEAM_COMPAT_DATA_PATH="$COMPAT"
+    # Proton needs the game folder for its setup outside Steam. Without it
+    # Content Manager stops on start with System.IO.FileLoadException.
+    export STEAM_COMPAT_INSTALL_PATH="$GAME"
     export SteamAppId="$APPID" SteamGameId="$APPID" STEAM_COMPAT_APP_ID="$APPID"
 
     # Custom Shaders Patch is dwrite.dll in the Assetto Corsa folder. Wine only

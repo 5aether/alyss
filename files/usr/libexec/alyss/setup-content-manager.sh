@@ -5,37 +5,50 @@ set -uo pipefail
 # shellcheck source=/dev/null
 . /usr/libexec/alyss/gaming-common.sh
 
-printf 'This installs Content Manager and Custom Shaders Patch 0.3.1 for Assetto Corsa.\n'
-printf 'It downloads the latest GE-Proton release and the files it needs. Steam must be installed with Assetto Corsa.\n'
+banner "Alyss Content Manager setup" \
+    "Content Manager, Custom Shaders Patch 0.3.1 and .NET Framework 4.8 for Assetto Corsa."
 
-find_game_or_fail
-ok "Assetto Corsa folder: $GAME"
+step "Checks"
+find_steam_or_fail
+ok "Steam: $STEAM"
+check_ac_or_fail
 
 step "Steam Proton"
 install_geproton
 
+if ! check_prefix_ready; then
+    exit 1
+fi
+ensure_z_drive_setup
+
+status=0
+
 step "Prefix files"
-install_d3dcompiler
+install_d3dcompiler || status=1
 
 step ".NET Framework"
-install_dotnet
+install_dotnet || status=1
 
 step "Content Manager"
-install_cm
+install_cm || status=1
 
 step "Custom Shaders Patch 0.3.1"
-install_csp
+install_csp || status=1
 
-step "Commands and menu entries"
-install_user_scripts --content-manager-only
+step "Commands, menu entries and desktop shortcut"
+install_user_scripts --content-manager-only --desktop
 
 step "Steam settings"
-status=0
 apply_steam_settings "$HOME/.local/bin/ac-content-manager %command%" 1 || status=1
 
-cleanup_downloads
-printf '\nContent Manager is ready. Start it from the app menu or with: ac-content-manager\n'
+if [[ $status -eq 0 ]]; then
+    cleanup_downloads
+else
+    warn "The downloads are kept in $CACHE so the next run resumes them."
+fi
+printf '\n%sContent Manager is ready.%s Start it from the app menu, the desktop shortcut or with: ac-content-manager\n' \
+    "$A_GREEN" "$A_RESET"
 if [[ $status -ne 0 ]]; then
-    printf 'Close Steam and run this command again to finish the Steam settings.\n' >&2
+    printf 'Some steps did not finish. Read the messages above and run this command again.\n' >&2
 fi
 exit "$status"

@@ -8,23 +8,118 @@ CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/alyss-gaming"
 # shellcheck source=/dev/null
 . "$NO_HESI_DIR/common.sh"
 
-step() { printf '\n== %s ==\n' "$*"; }
-note() { printf '  %s\n' "$*"; }
-ok() { printf '  [OK] %s\n' "$*"; }
-warn() { printf '  [NOTE] %s\n' "$*" >&2; }
+# Colors like alyss-update, when the output is a terminal. NO_COLOR turns them off.
+if [[ -t 1 && -z ${NO_COLOR:-} ]]; then
+    A_ACCENT=$'\033[38;2;180;120;240m'
+    A_BOLD=$'\033[1m'
+    A_DIM=$'\033[2m'
+    A_GREEN=$'\033[38;2;120;220;150m'
+    A_RED=$'\033[38;2;255;120;120m'
+    A_YELLOW=$'\033[38;2;245;200;120m'
+    A_RESET=$'\033[0m'
+else
+    A_ACCENT='' A_BOLD='' A_DIM='' A_GREEN='' A_RED='' A_YELLOW='' A_RESET=''
+fi
+
+banner() {
+    local title=$1 subtitle=${2:-}
+    printf '%s✦%s %s%s%s\n' "$A_ACCENT" "$A_RESET" "$A_BOLD$A_ACCENT" "$title" "$A_RESET"
+    if [[ -n $subtitle ]]; then
+        printf '  %s%s%s\n' "$A_DIM" "$subtitle" "$A_RESET"
+    fi
+    printf '\n'
+}
+
+step() { printf '\n%s▸ %s%s\n' "$A_BOLD" "$*" "$A_RESET"; }
+note() { printf '  %s•%s %s\n' "$A_DIM" "$A_RESET" "$*"; }
+ok() { printf '  %s✓%s %s\n' "$A_GREEN" "$A_RESET" "$*"; }
+warn() { printf '  %s!%s %s\n' "$A_YELLOW" "$A_RESET" "$*" >&2; }
 fail() {
-    printf 'Error: %s\n' "$*" >&2
+    printf '%s✗ Error:%s %s\n' "$A_RED" "$A_RESET" "$*" >&2
     exit 1
 }
 
-# Find Steam, Assetto Corsa and its Proton prefix. Prints a plain message when
-# one of them is missing.
-find_game_or_fail() {
+# Find Steam and the Assetto Corsa folder found in libraryfolders.vdf. The
+# prefix can be missing here; the setup commands check it next.
+find_steam_or_fail() {
     load_config
-    if ! (find_game) >/dev/null 2>&1; then
-        fail "Steam and Assetto Corsa were not found. Install Steam, install Assetto Corsa, start it once from Steam, close Steam and run this command again."
+    if ! (NO_HESI_ALLOW_NO_PREFIX=1 find_game) >/dev/null 2>&1; then
+        fail "Steam was not found. Install Steam and start it once."
     fi
-    find_game
+    NO_HESI_ALLOW_NO_PREFIX=1 find_game
+}
+
+check_ac_or_fail() {
+    if [[ ! -d $GAME ]]; then
+        fail "Assetto Corsa is not installed in this Steam library: $GAME"
+    fi
+    if [[ ! -f $GAME/acs.exe && ! -f $GAME/AssettoCorsa.exe.Bak && ! -f $GAME/AssettoCorsa.exe.bak ]]; then
+        fail "The Assetto Corsa files were not found in $GAME. Install Assetto Corsa from Steam."
+    fi
+    ok "Assetto Corsa: $GAME"
+}
+
+# The prefix counts as ready when Proton finished its first start: the registry
+# files are written, the system folder and the user folder exist, and the
+# Proton name is recorded. pfx.lock is not a sign of a run: Proton leaves it in
+# compatdata for good after it creates the prefix.
+prefix_state() {
+    if [[ ! -d $PFX ]]; then
+        printf 'missing\n'
+    elif [[ ! -w $PFX ||
+            ! -f $PFX/system.reg || ! -f $PFX/user.reg ||
+            ! -f $PFX/drive_c/windows/system32/kernel32.dll ||
+            ! -d $PFX/drive_c/users/steamuser ||
+            ( ! -f $COMPAT/version && ! -f $COMPAT/config_info ) ]]; then
+        printf 'incomplete\n'
+    else
+        printf 'ready\n'
+    fi
+}
+
+# The best way to make the first-start prefix: wait for the Assetto Corsa main
+# menu, not only for the 244210 folder. Proton writes the folder early and
+# still sets up the prefix and its fixes while the game starts.
+print_prefix_help() {
+    local state=$1 proton=${PROTON_TOOL:-the latest GE-Proton}
+    printf '\n%sThe Assetto Corsa prefix (244210) is not ready yet.%s\n' "$A_YELLOW" "$A_RESET"
+    if [[ $state == missing ]]; then
+        printf '  The folder does not exist: %s\n' "$COMPAT"
+    else
+        printf '  The folder exists, but the first start is not complete: %s\n' "$COMPAT"
+    fi
+    printf '\nDo this once:\n'
+    printf '  1. Open Steam.\n'
+    printf '  2. Right-click Assetto Corsa > Properties > Compatibility.\n'
+    printf '     Turn on "Force the use of a specific Steam Play compatibility tool"\n'
+    printf '     and choose %s.\n' "$proton"
+    printf '  3. Click Play. If Proton GE opens a window for its fixes, click OK and wait.\n'
+    printf '  4. Wait until the Assetto Corsa main menu appears.\n'
+    printf '     Do not stop when only the 244210 folder appears: Proton still sets up\n'
+    printf '     the prefix and downloads its files while the game starts.\n'
+    printf '  5. Close the game, then close Steam completely.\n'
+    printf '  6. Run this ujust command again.\n\n'
+}
+
+# Stop with the instructions when the prefix is not ready. Returns 1 and the
+# caller exits with that status.
+check_prefix_ready() {
+    local state proton
+    state=$(prefix_state)
+    if [[ $state == ready ]]; then
+        ok "Assetto Corsa prefix (244210): $PFX"
+        return 0
+    fi
+    print_prefix_help "$state"
+    return 1
+}
+
+ensure_z_drive_setup() {
+    if ensure_z_drive; then
+        ok "Drive Z: shows the free space of the game drive"
+    else
+        warn "Could not set the free space of drive Z: to the game drive"
+    fi
 }
 
 latest_geproton_tag() {
@@ -58,7 +153,29 @@ use_proton() {
 }
 
 nh_wine() { WINEPREFIX="$PFX" WINEDEBUG=-all "$TOOL/files/bin/wine" "$@"; }
-nh_proton_run() { proton_env; "$PROTON" run "$@"; }
+
+# Proton outside Steam gives the program to its steam.exe bridge as a Unix
+# path. The WebView2 and No Hesi installers open their own file with that path
+# and fail ("File not found" / error 0x80040C01). A Unix current folder also
+# shows up in Wine as a relative "unix\..." path that does not exist. Run the
+# installer as a Z: path from the prefix user folder, like on Windows.
+unix_to_win_path() {
+    local p=$1
+    if [[ $p == [A-Za-z]:* ]]; then
+        printf '%s\n' "$p"
+    else
+        printf 'Z:%s\n' "${p//\//\\}"
+    fi
+}
+nh_proton_run() {
+    local exe=$1
+    shift
+    proton_env
+    (
+        cd "$PFX/drive_c/users/steamuser" || exit 1
+        "$PROTON" run "$(unix_to_win_path "$exe")" "$@"
+    )
+}
 
 # Download a file to the cache. A partial file from an earlier run resumes.
 download() {
@@ -333,7 +450,7 @@ PY
 
 install_cm() {
     local exe="$GAME/AssettoCorsa.exe"
-    local bak="$GAME/AssettoCorsa.exe.bak"
+    local bak="$GAME/AssettoCorsa.exe.Bak"
     local new="$GAME/AssettoCorsa.exe.alyss-new"
     local zip="$CACHE/Content.Manager.zip" url
 
@@ -383,9 +500,9 @@ PY
         rm -f "$new"
         fail "Content Manager was not found in the download."
     fi
-    if [[ -f $exe && ! -f $bak ]]; then
+    if [[ -f $exe && ! -f $bak && ! -f "$GAME/AssettoCorsa.exe.bak" ]]; then
         mv -f "$exe" "$bak"
-        note "The original AssettoCorsa.exe is saved as AssettoCorsa.exe.bak"
+        note "The original AssettoCorsa.exe is saved as AssettoCorsa.exe.Bak"
     fi
     mv -f "$new" "$exe"
     if grep -qa 'Content Manager' "$exe" 2>/dev/null; then
