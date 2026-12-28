@@ -39,7 +39,9 @@ step "Commands, menu entries and desktop shortcut"
 install_user_scripts --content-manager-only --desktop
 
 step "Steam settings"
-apply_steam_settings "$HOME/.local/bin/ac-content-manager %command%" 1 || status=1
+# AssettoCorsa.exe is Content Manager now, so Steam starts Content Manager
+# directly. The Content Manager shortcut also opens Assetto Corsa in Steam.
+apply_steam_settings "" 0 || status=1
 
 if [[ $status -eq 0 ]]; then
     cleanup_downloads

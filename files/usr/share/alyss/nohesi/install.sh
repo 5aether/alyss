@@ -166,7 +166,14 @@ mkdir -p "$APPDIR"
 for c in $COMMANDS; do
     icon=$c
     compgen -G "$ICONDIR/*/apps/$c.png" >/dev/null || icon=applications-games
-    sed -e "s|^Exec=.*|Exec=\"$BINDIR/$c\"|" -e "s|^Icon=.*|Icon=$icon|" \
+    # Content Manager replaces AssettoCorsa.exe, so the shortcut opens Assetto
+    # Corsa in Steam, which then starts Content Manager.
+    if [ "$c" = ac-content-manager ]; then
+        exec_line='Exec=steam -applaunch 244210'
+    else
+        exec_line="Exec=\"$BINDIR/$c\""
+    fi
+    sed -e "s|^Exec=.*|$exec_line|" -e "s|^Icon=.*|Icon=$icon|" \
         "$SRC/$c.desktop" > "$APPDIR/$c.desktop"
     chmod 644 "$APPDIR/$c.desktop"
     if [ $desktop = 1 ]; then
