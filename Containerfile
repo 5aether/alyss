@@ -3,6 +3,7 @@ FROM scratch AS ctx
 COPY modules /modules
 COPY files /files
 COPY src /src
+COPY internal /internal
 
 # Build the Handbrake bridge in a throwaway stage. The final image only gets
 # the compiled binary and needs the libusb runtime.
@@ -10,6 +11,18 @@ FROM quay.io/fedora/fedora-bootc:45 AS handbrake-builder
 COPY --from=ctx /src/handbrake /build
 RUN dnf5 install -y --setopt=install_weak_deps=False gcc libusb1-devel && \
     gcc -O2 -Wall -Wextra -Werror -o /handbrake /build/handbrake.c -lusb-1.0
+
+# Build the Alyss Updater GUI in release mode. Only the compiled binary is
+# copied into the final image; the source code stays in this build stage.
+FROM quay.io/fedora/fedora-bootc:45 AS updater-builder
+COPY --from=ctx /internal/alyss-updater /build
+RUN dnf5 install -y --setopt=install_weak_deps=False \
+    cargo rust clang pkgconf-pkg-config \
+    wayland-devel libxkbcommon-devel libxkbcommon-x11-devel \
+    libxcb-devel libX11-devel libXcursor-devel libXi-devel libXrandr-devel \
+    fontconfig-devel freetype-devel vulkan-loader-devel openssl-devel && \
+    cd /build && \
+    CARGO_HOME=/build/.cargo cargo build --release --locked
 
 # Universal Blue images with the signed OGC kernel and NVIDIA open driver.
 # They are only published for x86_64.
@@ -138,6 +151,9 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=cache,dst=/var/log \
     --mount=type=tmpfs,dst=/tmp \
     /ctx/modules/35-homebrew.sh
+
+# The Alyss Updater GUI binary, built in updater-builder.
+COPY --from=updater-builder /build/target/release/alyss-updater /usr/bin/alyss-updater
 
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=cache,dst=/var/cache \

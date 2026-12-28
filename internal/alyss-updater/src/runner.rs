@@ -21,7 +21,7 @@ pub(crate) fn kill_group(pid: i32, signal: i32) {
     }
 }
 
-fn rooted(argv: &[&str]) -> Vec<String> {
+pub(crate) fn rooted(argv: &[&str]) -> Vec<String> {
     let mut out = Vec::new();
     if unsafe { libc::geteuid() } != 0 {
         if which("pkexec").is_some() {
@@ -576,6 +576,59 @@ pub(crate) fn run_update(
                 "Finished with errors: {}",
                 failed.join(", ")
             )));
+        }
+    }
+    let _ = tx.send(RunEvent::Done {
+        cancelled,
+        failed,
+        image_updated,
+    });
+}
+
+/// Rebase the system to the stable or unstable image and stream the logs.
+pub(crate) fn run_switch(
+    stable: bool,
+    ctrl: std::sync::Arc<RunControl>,
+    tx: Sender<RunEvent>,
+) {
+    let argv = crate::settings::switch_command(stable);
+    let target = if stable { "Stable" } else { "Unstable" };
+    let _ = tx.send(RunEvent::Line("Alyss Updater".into()));
+    let _ = tx.send(RunEvent::Line(format!("Switch to Alyss {target}")));
+    let _ = tx.send(RunEvent::Line(String::new()));
+    let _ = tx.send(RunEvent::Line(format!("  $ {}", argv.join(" "))));
+
+    let step = PlannedStep {
+        argv,
+        env: Vec::new(),
+    };
+    let result = spawn_and_wait(&step, &ctrl, &tx);
+    let cancelled = matches!(result.outcome, StepOutcome::Cancelled)
+        || ctrl.cancel.load(Ordering::SeqCst);
+    let mut failed = Vec::new();
+    let mut image_updated = false;
+    if cancelled {
+        let _ = tx.send(RunEvent::Line(String::new()));
+        let _ = tx.send(RunEvent::Line("Switch canceled.".into()));
+    } else {
+        match result.outcome {
+            StepOutcome::Success => {
+                image_updated = true;
+                let _ = tx.send(RunEvent::Line("  ✓ Alyss switched".into()));
+                let _ = tx.send(RunEvent::Line(String::new()));
+                let _ = tx.send(RunEvent::Line(
+                    "Reboot to boot into the new version.".into(),
+                ));
+            }
+            StepOutcome::Failed(msg) => {
+                let _ = tx.send(RunEvent::Line(format!("  ✗ {msg}")));
+                failed.push(format!("Switch to {target}"));
+                let _ = tx.send(RunEvent::Line(format!(
+                    "Finished with errors: {}",
+                    failed.join(", ")
+                )));
+            }
+            StepOutcome::Cancelled => {}
         }
     }
     let _ = tx.send(RunEvent::Done {

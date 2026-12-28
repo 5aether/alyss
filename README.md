@@ -95,12 +95,18 @@ To go back to stable, run the stable switch command again.
 
 ## Updates
 
-The **Alyss Update** tray icon stays in the background. It shows in the tray and sends a notification when a new version is on GitHub.
+**Alyss Updater** is the graphical updater. Open it from the app menu or run:
+
+```bash
+alyss-updater
+```
+
+It updates the system image, Flatpak apps, Homebrew and Distrobox containers. In its settings you can enable or disable automatic updates and automatic update checks, and switch between the stable and unstable version of Alyss.
 
 You can also update from a terminal:
 
 ```bash
-alyss-update          # menu: system image, Flatpak apps and Homebrew
+alyss-update          # menu: system image, Flatpak apps, Homebrew and Distrobox containers
 sudo bootc upgrade    # system image only
 ```
 

@@ -2,6 +2,7 @@ mod app;
 mod assets;
 mod releases;
 mod runner;
+mod settings;
 mod sources;
 mod theme;
 mod ui;
@@ -17,6 +18,9 @@ use crate::assets::{Assets, load_icon, window_titlebar};
 use crate::theme::refresh_theme;
 
 fn main() {
+    if std::env::args().skip(1).any(|arg| arg == "--check") {
+        std::process::exit(crate::settings::run_check());
+    }
     application()
         .with_assets(Assets)
         .with_quit_mode(QuitMode::LastWindowClosed)
@@ -36,6 +40,7 @@ fn main() {
                 |_window, cx| {
                     let view = cx.new(|_| AppView::new());
                     view.update(cx, |view, cx| {
+                        view.load_settings(cx);
                         view.load_releases(cx);
                         view.watch_theme(cx);
                         view.load_containers(cx);

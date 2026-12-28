@@ -56,6 +56,10 @@ pub(crate) struct AppView {
     settings_auto_updates: bool,
     settings_auto_check: bool,
     settings_stable: bool,
+    settings_orig_auto_updates: bool,
+    settings_orig_auto_check: bool,
+    settings_orig_stable: bool,
+    settings_loaded: bool,
     settings_dirty: bool,
     releases: ReleasesState,
     releases_scroll: ScrollHandle,
@@ -81,8 +85,12 @@ impl AppView {
             reboot_prompt: false,
             expanded_release: None,
             settings_auto_updates: false,
-            settings_auto_check: false,
+            settings_auto_check: true,
             settings_stable: true,
+            settings_orig_auto_updates: false,
+            settings_orig_auto_check: true,
+            settings_orig_stable: true,
+            settings_loaded: false,
             settings_dirty: false,
             releases: ReleasesState::Loading,
             releases_scroll: ScrollHandle::new(),
@@ -257,8 +265,30 @@ impl AppView {
     }
 
     fn open_settings(&mut self, cx: &mut Context<Self>) {
+        if !self.settings_loaded {
+            let settings = crate::settings::load_settings();
+            self.settings_auto_updates = settings.auto_updates;
+            self.settings_auto_check = settings.auto_check;
+            self.settings_stable = settings.stable;
+            self.settings_orig_auto_updates = settings.auto_updates;
+            self.settings_orig_auto_check = settings.auto_check;
+            self.settings_orig_stable = settings.stable;
+            self.settings_loaded = true;
+        }
         self.settings_dirty = false;
         self.screen = Screen::Settings;
+        cx.notify();
+    }
+
+    pub(crate) fn load_settings(&mut self, cx: &mut Context<Self>) {
+        let settings = crate::settings::load_settings();
+        self.settings_auto_updates = settings.auto_updates;
+        self.settings_auto_check = settings.auto_check;
+        self.settings_stable = settings.stable;
+        self.settings_orig_auto_updates = settings.auto_updates;
+        self.settings_orig_auto_check = settings.auto_check;
+        self.settings_orig_stable = settings.stable;
+        self.settings_loaded = true;
         cx.notify();
     }
 
@@ -303,6 +333,19 @@ impl AppView {
         }
 
         let sources = self.sources.clone();
+        self.run_in_terminal(cx, move |ctrl, tx| {
+            run_update(chosen, sources, ctrl, tx);
+        });
+    }
+
+    /// Open the terminal window inside the updater and run a job in it.
+    fn run_in_terminal<F>(&mut self, cx: &mut Context<Self>, worker: F)
+    where
+        F: FnOnce(Arc<RunControl>, mpsc::Sender<RunEvent>) + Send + 'static,
+    {
+        if !matches!(self.status, RunStatus::Idle) {
+            return;
+        }
         let ctrl = self.ctrl.clone();
         ctrl.cancel.store(false, Ordering::SeqCst);
         *ctrl.pgid.lock().unwrap() = None;
@@ -317,7 +360,7 @@ impl AppView {
         cx.notify();
 
         let (tx, rx) = mpsc::channel();
-        thread::spawn(move || run_update(chosen, sources, ctrl, tx));
+        thread::spawn(move || worker(ctrl, tx));
 
         cx.spawn(async move |this, cx| {
             let mut done = false;
@@ -375,6 +418,97 @@ impl AppView {
             }
         })
         .detach();
+    }
+
+    /// Apply the settings. Toggles are applied silently. A version change
+    /// opens the terminal window with the switch logs.
+    fn apply_settings(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.status, RunStatus::Idle) {
+            return;
+        }
+        let auto_updates = if self.settings_auto_updates != self.settings_orig_auto_updates {
+            Some(self.settings_auto_updates)
+        } else {
+            None
+        };
+        let auto_check = if self.settings_auto_check != self.settings_orig_auto_check {
+            Some(self.settings_auto_check)
+        } else {
+            None
+        };
+        let version = if self.settings_stable != self.settings_orig_stable {
+            Some(self.settings_stable)
+        } else {
+            None
+        };
+        self.settings_orig_auto_updates = self.settings_auto_updates;
+        self.settings_orig_auto_check = self.settings_auto_check;
+        self.settings_orig_stable = self.settings_stable;
+        self.settings_dirty = false;
+        cx.notify();
+
+        if auto_updates.is_none() && auto_check.is_none() && version.is_none() {
+            return;
+        }
+
+        if let Some(stable) = version {
+            self.run_in_terminal(cx, move |ctrl, tx| {
+                if let Some(enabled) = auto_updates {
+                    if let Err(err) = crate::settings::apply_auto_updates(enabled) {
+                        let _ = tx.send(RunEvent::Line(format!("  ✗ {err}")));
+                    }
+                }
+                if let Some(enabled) = auto_check {
+                    if let Err(err) = crate::settings::apply_auto_check(enabled) {
+                        let _ = tx.send(RunEvent::Line(format!("  ✗ {err}")));
+                    }
+                }
+                crate::runner::run_switch(stable, ctrl, tx);
+            });
+        } else {
+            let (tx, rx) = mpsc::channel();
+            thread::spawn(move || {
+                let mut errors = Vec::new();
+                if let Some(enabled) = auto_updates {
+                    if let Err(err) = crate::settings::apply_auto_updates(enabled) {
+                        errors.push(err);
+                    }
+                }
+                if let Some(enabled) = auto_check {
+                    if let Err(err) = crate::settings::apply_auto_check(enabled) {
+                        errors.push(err);
+                    }
+                }
+                let _ = tx.send(errors);
+            });
+            cx.spawn(async move |this, cx| {
+                let mut result: Option<Vec<String>> = None;
+                while result.is_none() {
+                    match rx.try_recv() {
+                        Ok(errors) => result = Some(errors),
+                        Err(TryRecvError::Empty) => {
+                            cx.background_executor()
+                                .timer(Duration::from_millis(50))
+                                .await;
+                        }
+                        Err(TryRecvError::Disconnected) => {
+                            result = Some(vec!["Could not apply the settings.".to_string()]);
+                        }
+                    }
+                }
+                let errors = result.unwrap();
+                let _ = this.update(cx, |view, cx| {
+                    if errors.is_empty() {
+                        view.last_result = Some("Settings applied.".into());
+                    } else {
+                        view.last_result =
+                            Some(format!("Could not apply settings: {}", errors.join(", ")));
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
     }
 
     fn handle_done(&mut self, cancelled: bool, failed: Vec<String>, image_updated: bool) {
@@ -1343,10 +1477,7 @@ impl AppView {
                             "Apply",
                             ButtonKind::Primary,
                             dirty,
-                            cx.listener(|this, _ev, _window, cx| {
-                                this.settings_dirty = false;
-                                cx.notify();
-                            }),
+                            cx.listener(|this, _ev, _window, cx| this.apply_settings(cx)),
                         )
                         .flex()
                         .flex_row()

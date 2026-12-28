@@ -79,24 +79,38 @@ systemctl enable flatpak-preinstall.service
 systemctl disable flatpak-add-fedora-repos.service
 systemctl mask flatpak-add-fedora-repos.service
 
-# The Alyss Update tray runs for every user. It shows the tray icon and checks
-# GitHub for a new release, then notifies the user.
-for file in /usr/bin/alyss-update-tray /usr/lib/systemd/user/alyss-update-tray.service; do
+# The Alyss Updater GUI is compiled from internal/alyss-updater and installed
+# by the Containerfile. Only the binary ships in the final image.
+if [[ ! -x /usr/bin/alyss-updater ]]; then
+    echo "ERROR: /usr/bin/alyss-updater is missing or not executable" >&2
+    exit 1
+fi
+if [[ ! -f /usr/bin/alyss-update ]]; then
+    echo "ERROR: /usr/bin/alyss-update is missing" >&2
+    exit 1
+fi
+if [[ ! -f /usr/share/applications/alyss-update.desktop ]]; then
+    echo "ERROR: missing Alyss Updater desktop file" >&2
+    exit 1
+fi
+
+# The automatic update check runs for every user and notifies the user when
+# a new Alyss release exists. The settings in Alyss Updater enable or disable
+# this user timer.
+for file in \
+    /usr/lib/systemd/user/alyss-update-check.service \
+    /usr/lib/systemd/user/alyss-update-check.timer; do
     if [[ ! -f "${file}" ]]; then
-        echo "ERROR: missing update tray file: ${file}" >&2
+        echo "ERROR: missing update check file: ${file}" >&2
         exit 1
     fi
 done
-if [[ ! -x /usr/bin/alyss-update-tray ]]; then
-    echo "ERROR: update tray script is not executable" >&2
-    exit 1
-fi
-install -d -m 0755 /etc/systemd/user/default.target.wants
-ln -sfn /usr/lib/systemd/user/alyss-update-tray.service \
-    /etc/systemd/user/default.target.wants/alyss-update-tray.service
+install -d -m 0755 /etc/systemd/user/timers.target.wants
+ln -sfn /usr/lib/systemd/user/alyss-update-check.timer \
+    /etc/systemd/user/timers.target.wants/alyss-update-check.timer
 
-# New images are built every day at 10:00 UTC. The user installs them with
-# alyss-update, so disable the automatic bootc updater.
+# New images are built every day at 10:00 UTC. Automatic bootc updates are
+# disabled by default; Alyss Updater can enable them in its settings.
 for unit in bootc-fetch-apply-updates.timer bootc-fetch-apply-updates.service; do
     if [[ -e "/usr/lib/systemd/system/${unit}" || -e "/etc/systemd/system/${unit}" ]]; then
         systemctl mask "${unit}"

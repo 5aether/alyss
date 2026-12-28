@@ -97,6 +97,102 @@ def find_brew():
     return None
 
 
+CONTAINER_PMS = [
+    "dnf5", "dnf", "yum", "apt-get", "pacman",
+    "zypper", "apk", "xbps-install", "emerge",
+]
+
+PM_COMMANDS = {
+    "dnf5": "sudo dnf5 upgrade -y",
+    "dnf": "sudo dnf upgrade -y",
+    "yum": "sudo yum update -y",
+    "apt-get": "sudo apt-get update && sudo env DEBIAN_FRONTEND=noninteractive apt-get upgrade -y",
+    "pacman": "sudo pacman -Syu --noconfirm",
+    "zypper": "sudo zypper --non-interactive refresh && sudo zypper --non-interactive update",
+    "apk": "sudo apk update && sudo apk upgrade",
+    "xbps-install": "sudo xbps-install -Su",
+    "emerge": "sudo emerge --sync && sudo emerge -uDN @world",
+}
+
+
+def container_pm(name):
+    script = "for p in %s; do command -v \"$p\" >/dev/null 2>&1 && { echo \"$p\"; exit 0; }; done; exit 1" % " ".join(CONTAINER_PMS)
+    manager = shutil.which("podman") or shutil.which("docker")
+    if manager:
+        try:
+            result = subprocess.run(
+                [manager, "exec", name, "sh", "-lc", script],
+                capture_output=True, text=True, stdin=subprocess.DEVNULL, check=False,
+            )
+            if result.returncode == 0:
+                lines = result.stdout.strip().splitlines()
+                if lines and lines[-1].strip() in CONTAINER_PMS:
+                    return lines[-1].strip()
+        except OSError:
+            pass
+    try:
+        result = subprocess.run(
+            ["distrobox", "enter", "--no-tty", name, "--", "sh", "-lc", script],
+            capture_output=True, text=True, stdin=subprocess.DEVNULL, check=False,
+        )
+        if result.returncode == 0:
+            lines = result.stdout.strip().splitlines()
+            if lines and lines[-1].strip() in CONTAINER_PMS:
+                return lines[-1].strip()
+    except OSError:
+        pass
+    return ""
+
+
+def distrobox_sources():
+    if shutil.which("distrobox") is None:
+        return []
+    containers = []
+    try:
+        result = subprocess.run(
+            ["distrobox", "list", "--no-color"],
+            capture_output=True, text=True, stdin=subprocess.DEVNULL, check=False,
+        )
+    except OSError:
+        return []
+    if result.returncode != 0:
+        return []
+    for line in result.stdout.splitlines():
+        parts = [part.strip() for part in line.split("|")]
+        if len(parts) < 4:
+            continue
+        container_id, name, status, image = parts[0], parts[1], parts[2], parts[3]
+        if not container_id or not name or container_id.lower() == "id":
+            continue
+        containers.append((name, status, image))
+
+    sources = []
+    for name, _status, image in containers:
+        pm = container_pm(name)
+        available = bool(pm)
+        if available:
+            command = PM_COMMANDS.get(pm, f"sudo {pm} upgrade -y")
+            steps = [(
+                ["distrobox", "enter", "--no-tty", name, "--", "sh", "-lc", command],
+                False,
+            )]
+            desc = f"Distrobox container · {pm} · {image}"
+            status = "ready"
+        else:
+            steps = []
+            desc = f"Distrobox container · {image}"
+            status = "no package manager found"
+        sources.append({
+            "key": f"container:{name}",
+            "name": name,
+            "desc": desc,
+            "status": status,
+            "available": available,
+            "steps": steps,
+        })
+    return sources
+
+
 def build_sources():
     image_ok = shutil.which("bootc") is not None
     flatpak_ok = shutil.which("flatpak") is not None
@@ -132,6 +228,7 @@ def build_sources():
             "steps": [],
         },
     ]
+    sources.extend(distrobox_sources())
     return sources
 
 

@@ -1,0 +1,6 @@
+[Unit]
+Description=Alyss Updater automatic update check
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/alyss-updater --check
