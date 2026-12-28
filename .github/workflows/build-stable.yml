@@ -1,0 +1,219 @@
+---
+name: Build stable image
+
+# The stable images (generic and NVIDIA) are built only by hand from the
+# default branch. The stable tag is what the installer ISO installs and what
+# GitHub releases publish. The automatic workflow builds only the unstable tag.
+on:
+  workflow_dispatch:
+
+env:
+  IMAGE_REGISTRY: "ghcr.io/${{ github.repository_owner }}"  # Do not change this
+  DEFAULT_TAG: "stable"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build_push:
+    name: Build and push stable image (${{ matrix.variant }})
+    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: generic
+            image_name: alyss
+          - variant: nvidia
+            image_name: alyss-nvidia
+
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+
+    steps:
+      # Renovate keeps these action versions pinned and updated.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Maximize build space
+        uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
+
+      - name: Install just
+        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 #v4.0.0
+
+      - name: Check Just Syntax
+        shell: bash
+        run: |
+          just check
+
+      - name: Prepare environment
+        run: |
+          # Image names must be lowercase.
+          echo "IMAGE_REGISTRY=${IMAGE_REGISTRY,,}" >> ${GITHUB_ENV}
+          echo "IMAGE_NAME=${IMAGE_NAME,,}" >> ${GITHUB_ENV}
+          # Version is Fedora major.build number, for example 45.31.
+          FEDORA_VERSION=$(sed -nE 's|^FROM quay.io/fedora/fedora-bootc:([0-9]+).*|\1|p' Containerfile | head -n1)
+          if [[ ! "${FEDORA_VERSION}" =~ ^[0-9]+$ ]]; then
+            echo "::error::Could not read the Fedora version from Containerfile"
+            exit 1
+          fi
+          echo "ALYSS_VERSION=${FEDORA_VERSION}.${GITHUB_RUN_NUMBER}" >> ${GITHUB_ENV}
+        env:
+          IMAGE_NAME: ${{ matrix.image_name }}
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          # Be careful with major version updates.
+          cosign-release: 'v3.1.5'
+
+      # Alyss must get the kernel, NVIDIA packages and Homebrew from Universal Blue.
+      - name: Verify Universal Blue images
+        run: |
+          set -euo pipefail
+          for image in \
+            ghcr.io/ublue-os/akmods-nvidia-open:ogc-45 \
+            ghcr.io/ublue-os/akmods:ogc-45 \
+            ghcr.io/ublue-os/brew:latest; do
+            cosign verify \
+              --key "${GITHUB_WORKSPACE}/ublue-cosign.pub" \
+              "${image}"
+          done
+
+      - name: Build Image
+        id: build
+        run: |
+          just build \
+            ${IMAGE_NAME} \
+            ${DEFAULT_TAG} \
+            ${{ matrix.variant }}
+
+      # Split the image into smaller layers with Chunkah so updates are faster.
+      # See https://github.com/coreos/chunkah for details.
+      - name: Rechunk Image
+        id: rechunk
+        run: |
+          just rechunk \
+            ${IMAGE_NAME} \
+            ${DEFAULT_TAG}
+
+      - name: Generate Build Tags
+        id: gen-build-tags
+        run: |
+          alias_tags="$(just generate-build-tags \
+                        ${IMAGE_NAME} \
+                        ${DEFAULT_TAG})"
+
+          echo "Tags for this Action..."
+          echo "${alias_tags}"
+          echo "alias_tags=${alias_tags}" >> $GITHUB_OUTPUT
+
+      - name: Tag Image
+        id: tag-image
+        env:
+          ALIAS_TAGS: ${{ steps.gen-build-tags.outputs.alias_tags }}
+        run: |
+          just tag-images \
+            "${IMAGE_NAME}" \
+            "${DEFAULT_TAG}" \
+            "${ALIAS_TAGS}"
+
+      # Only push from the default branch. The stable tag must come from main.
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push To GHCR
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        id: push-image
+        env:
+          ALIAS_TAGS: ${{ steps.gen-build-tags.outputs.alias_tags }}
+        run: |
+          set -euox pipefail
+          for tag in ${ALIAS_TAGS}; do
+            podman push --digestfile="/tmp/digestfile-${IMAGE_NAME}" "${IMAGE_NAME}:${tag}" "${IMAGE_REGISTRY}/${IMAGE_NAME}:${tag}"
+          done
+          digest=$(< "/tmp/digestfile-${IMAGE_NAME}")
+          echo "digest=${digest}" >> $GITHUB_OUTPUT
+
+      # Sign the image with the repository cosign key. Store the private key
+      # as the SIGNING_SECRET repository secret. See the README for details.
+      - name: Sign container image
+        id: sign-image
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          COSIGN_EXPERIMENTAL: false
+          COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
+          DIGEST: ${{ steps.push-image.outputs.digest }}
+        run: |
+          # Keep the old bundle format. It lets cosign 3.x work with these tools:
+          # https://github.com/containers/container-libs/issues/388
+          # https://github.com/coreos/rpm-ostree/issues/5509
+          cosign sign -y --new-bundle-format=false --use-signing-config=false --key env://COSIGN_PRIVATE_KEY \
+            "${IMAGE_REGISTRY}/${IMAGE_NAME}@${DIGEST}"
+
+  release:
+    name: Publish GitHub release
+    needs: build_push
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # Publish the version as a GitHub release. The Alyss Update tray reads
+      # the newest vX.Y release tag and notifies the user about it.
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Version is Fedora major.build number, for example 45.31.
+          FEDORA_VERSION=$(sed -nE 's|^FROM quay.io/fedora/fedora-bootc:([0-9]+).*|\1|p' Containerfile | head -n1)
+          VERSION="${FEDORA_VERSION}.${GITHUB_RUN_NUMBER}"
+          tag="v${VERSION}"
+          if gh release view "${tag}" >/dev/null 2>&1; then
+            echo "Release ${tag} already exists."
+            exit 0
+          fi
+          # Carry the installer ISOs over from the previous stable release so
+          # every version release has the ISO files.
+          prev="$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName')"
+          # List the commits since the previous release as the changelog.
+          changes=""
+          if [[ -n "${prev}" && "${prev}" != "${tag}" ]]; then
+            changes="$(gh api "repos/${GH_REPO}/compare/${prev}...${GITHUB_SHA}" \
+              --jq '.commits[] | "- " + (.commit.message | split("\n")[0])')" || true
+          fi
+          NOTES="Alyss ${VERSION} is available."
+          if [[ -n "${changes}" ]]; then
+            NOTES+=$'\n\n'"Changes since ${prev#v}:"$'\n'"${changes}"
+          fi
+          NOTES+=$'\n\n'"Download the installer ISO from the release files below."
+          iso_dir="$(mktemp -d)"
+          iso_files=()
+          if [[ -n "${prev}" && "${prev}" != "${tag}" ]] && \
+            gh release download "${prev}" --dir "${iso_dir}" --pattern 'Alyss-Installer-*.iso*'; then
+            shopt -s nullglob
+            iso_files=("${iso_dir}"/Alyss-Installer-*.iso*)
+          fi
+          gh release create "${tag}" \
+            --title "Alyss ${VERSION}" \
+            --latest \
+            --notes "${NOTES}" \
+            ${iso_files[@]+"${iso_files[@]}"}

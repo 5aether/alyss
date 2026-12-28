@@ -7,6 +7,7 @@ export image_desc := env_var("IMAGE_DESC")
 export image_keywords := env_var("IMAGE_KEYWORDS")
 export image_logo_url := env_var("IMAGE_LOGO_URL")
 export default_tag := env_var("DEFAULT_TAG")
+export stable_tag := "stable"
 export bib_image := env_var("BIB_IMAGE")
 
 alias build-vm := build-qcow2
@@ -244,7 +245,7 @@ image_name $target_image=image_name:
 # If the image is in the user's Podman storage, copy it with podman image scp.
 # If it is not available, pull it from the registry.
 # Arguments: image name and tag, for example:
-#   _rootful_load_image my_image latest
+#   _rootful_load_image my_image unstable
 
 _rootful_load_image $target_image=image_name $tag=default_tag:
     #!/usr/bin/env bash
@@ -280,7 +281,7 @@ _rootful_load_image $target_image=image_name $tag=default_tag:
 
 # Build a disk image from an existing container image with Bootc Image Builder (BIB).
 # Arguments: image name, tag, type (qcow2 or raw) and config file.
-# Example: just _rebuild-bib localhost/fedora latest qcow2 disk/disk.toml
+# Example: just _rebuild-bib localhost/fedora unstable qcow2 disk/disk.toml
 _build-bib $target_image $tag $type $config: (_rootful_load_image target_image tag)
     #!/usr/bin/env bash
     set -euo pipefail
@@ -312,7 +313,7 @@ _build-bib $target_image $tag $type $config: (_rootful_load_image target_image t
 
 # Build the container image with Podman, then build a disk image from it.
 # Arguments: image name, tag, type (qcow2, raw or iso) and config file.
-# Example: just _rebuild-bib localhost/fedora latest qcow2 disk/disk.toml
+# Example: just _rebuild-bib localhost/fedora unstable qcow2 disk/disk.toml
 _rebuild-bib $target_image $tag $type $config: (build target_image tag) && (_build-bib target_image tag type config)
 
 # Build a QCOW2 virtual machine image
@@ -326,7 +327,7 @@ build-raw $target_image=("localhost/" + image_name) $tag=default_tag: && (_build
 # Build a light network installer ISO. The ISO installs the published image
 # from the registry and does not contain the image.
 [group('Build Virtal Machine Image')]
-build-iso payload_image=("ghcr.io/" + repo_organization + "/" + image_name + ":" + default_tag):
+build-iso payload_image=("ghcr.io/" + repo_organization + "/" + image_name + ":" + stable_tag):
     #!/usr/bin/env bash
     set -euo pipefail
 
@@ -369,7 +370,7 @@ rebuild-raw $target_image=("localhost/" + image_name) $tag=default_tag: && (_reb
 
 # Rebuild a network installer ISO
 [group('Build Virtal Machine Image')]
-rebuild-iso payload_image=("ghcr.io/" + repo_organization + "/" + image_name + ":" + default_tag): && (build-iso payload_image)
+rebuild-iso payload_image=("ghcr.io/" + repo_organization + "/" + image_name + ":" + stable_tag): && (build-iso payload_image)
 
 # Run a disk image in a virtual machine.
 _run-vm $target_image $tag $type $config:

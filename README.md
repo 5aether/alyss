@@ -29,7 +29,7 @@ Download the ISO directly. No build needed.
 | **Generic** (AMD, Intel and other x86_64) | **[Download Alyss-Installer-Generic.iso](https://github.com/5aether/alyss/releases/latest/download/Alyss-Installer-Generic.iso)** | [SHA-256](https://github.com/5aether/alyss/releases/latest/download/Alyss-Installer-Generic.iso.sha256) |
 | **NVIDIA** (RTX 20/30/40/50, GTX 16) | **[Download Alyss-Installer-NVIDIA.iso](https://github.com/5aether/alyss/releases/latest/download/Alyss-Installer-NVIDIA.iso)** | [SHA-256](https://github.com/5aether/alyss/releases/latest/download/Alyss-Installer-NVIDIA.iso.sha256) |
 
-The ISO is a small network installer. You need internet during the install.
+The ISO is a small network installer. It installs the **stable** version of Alyss. You need internet during the install.
 
 Write it to a USB drive with **Fedora Media Writer**, or with:
 
@@ -47,18 +47,41 @@ You can switch to Alyss with one command. Your home folder stays.
 **Generic image** (AMD, Intel and other x86_64):
 
 ```bash
-sudo bootc switch ghcr.io/5aether/alyss:latest
+sudo bootc switch ghcr.io/5aether/alyss:stable
 sudo systemctl reboot
 ```
 
 **NVIDIA image** (RTX 20/30/40/50, GTX 16):
 
 ```bash
-sudo bootc switch ghcr.io/5aether/alyss-nvidia:latest
+sudo bootc switch ghcr.io/5aether/alyss-nvidia:stable
 sudo systemctl reboot
 ```
 
+The installer ISO and the releases use the **stable** version.
+
 If you do not like it, go back with `sudo bootc rollback`.
+
+### Switch to unstable
+
+To use the newest builds instead of stable, rebase the system to the unstable
+version:
+
+**Generic image:**
+
+```bash
+sudo bootc switch ghcr.io/5aether/alyss:unstable
+sudo systemctl reboot
+```
+
+**NVIDIA image:**
+
+```bash
+sudo bootc switch ghcr.io/5aether/alyss-nvidia:unstable
+sudo systemctl reboot
+```
+
+To go back to stable, run the stable switch command again.
 
 ---
 

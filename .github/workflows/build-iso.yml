@@ -1,10 +1,10 @@
 ---
 name: Build installer ISO
 
-# The ISO is a light network installer. It installs the published Alyss image
-# from the registry and does not contain the image. The workflow builds one
-# ISO for the generic image and one for the NVIDIA image. Rebuild it only when
-# the installer files change, not when Alyss packages change.
+# The ISO is a light network installer. It installs the published stable Alyss
+# image from the registry and does not contain the image. The workflow builds
+# one ISO for the generic image and one for the NVIDIA image. Rebuild it only
+# when the installer files change, not when Alyss packages change.
 on:
   push:
     branches:
@@ -22,7 +22,7 @@ on:
 
 env:
   IMAGE_REGISTRY: "ghcr.io/${{ github.repository_owner }}"
-  DEFAULT_TAG: "latest"
+  DEFAULT_TAG: "stable"
   IMAGE_BUILDER_CLI: "ghcr.io/osbuild/image-builder-cli:latest"
   ISO_IMAGE_TYPE: "generic-iso"
 
