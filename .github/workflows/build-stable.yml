@@ -11,7 +11,7 @@ on:
       - '.github/workflows/build-unstable.yml'
       - '.github/workflows/promote-unstable-to-stable.yml'
   schedule:
-    - cron: '00 04 * * *'  # Every day at 04:00 UTC
+    - cron: '42 04 * * *'  # Every day at 04:42 UTC
   workflow_dispatch:
 
 env:
@@ -23,8 +23,96 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Compute the release version from the channel release tags. A version is
+  # added only when there are new commits since the last release. Scheduled
+  # builds and builds without new commits keep the current version.
+  prepare:
+    name: Prepare version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      base: ${{ steps.version.outputs.base }}
+      release: ${{ steps.version.outputs.release }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: stable
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Compute version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          CHANNEL="stable"
+          FEDORA_VERSION=$(sed -nE 's|^FROM quay.io/fedora/fedora-bootc:([0-9]+).*|\1|p' Containerfile | head -n1)
+          if [[ ! "${FEDORA_VERSION}" =~ ^[0-9]+$ ]]; then
+            echo "::error::Could not read the Fedora version from Containerfile"
+            exit 1
+          fi
+
+          git fetch --tags --force origin
+
+          # Find the highest released patch number for this channel.
+          latest=0
+          while IFS= read -r tag; do
+            patch="${tag#v${FEDORA_VERSION}.}"
+            patch="${patch%-${CHANNEL}}"
+            if [[ "${patch}" =~ ^[0-9]+$ ]] && (( patch > latest )); then
+              latest="${patch}"
+            fi
+          done < <(git tag --list "v${FEDORA_VERSION}.*-${CHANNEL}")
+
+          if (( latest > 0 )); then
+            base="v${FEDORA_VERSION}.${latest}-${CHANNEL}"
+            if [[ "$(git rev-parse "${base}^{commit}")" == "$(git rev-parse HEAD)" ]]; then
+              changed=false
+            else
+              changed=true
+            fi
+          else
+            changed=true
+            if git rev-parse --verify -q 'HEAD~1' >/dev/null; then
+              base="HEAD~1"
+            else
+              base="$(git hash-object -t tree /dev/null)"
+            fi
+          fi
+
+          # Only a build with new commits adds a version. Scheduled builds and
+          # builds without new commits rebuild the image with the current one.
+          if [[ "${GITHUB_EVENT_NAME}" == "schedule" || "${changed}" == "false" ]]; then
+            release=false
+            version="${latest}"
+            if (( version < 1 )); then
+              version=1
+            fi
+          else
+            release=true
+            version=$(( latest + 1 ))
+          fi
+
+          echo "Event: ${GITHUB_EVENT_NAME}"
+          echo "Fedora version: ${FEDORA_VERSION}"
+          echo "Latest released patch: ${latest}"
+          echo "New commits since release: ${changed}"
+          echo "Version: ${FEDORA_VERSION}.${version}"
+          echo "Create release: ${release}"
+
+          {
+            echo "version=${FEDORA_VERSION}.${version}"
+            echo "tag=v${FEDORA_VERSION}.${version}-${CHANNEL}"
+            echo "base=${base}"
+            echo "release=${release}"
+          } >> "${GITHUB_OUTPUT}"
+
   build_push:
     name: Build and push stable image (${{ matrix.variant }})
+    needs: prepare
     runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
@@ -61,19 +149,14 @@ jobs:
           just check
 
       - name: Prepare environment
+        env:
+          IMAGE_NAME: ${{ matrix.image_name }}
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           # Image names must be lowercase.
           echo "IMAGE_REGISTRY=${IMAGE_REGISTRY,,}" >> ${GITHUB_ENV}
           echo "IMAGE_NAME=${IMAGE_NAME,,}" >> ${GITHUB_ENV}
-          # Version is Fedora major.build number, for example 45.31.
-          FEDORA_VERSION=$(sed -nE 's|^FROM quay.io/fedora/fedora-bootc:([0-9]+).*|\1|p' Containerfile | head -n1)
-          if [[ ! "${FEDORA_VERSION}" =~ ^[0-9]+$ ]]; then
-            echo "::error::Could not read the Fedora version from Containerfile"
-            exit 1
-          fi
-          echo "ALYSS_VERSION=${FEDORA_VERSION}.${GITHUB_RUN_NUMBER}" >> ${GITHUB_ENV}
-        env:
-          IMAGE_NAME: ${{ matrix.image_name }}
+          echo "ALYSS_VERSION=${VERSION}" >> ${GITHUB_ENV}
 
       - name: Install Cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
@@ -170,13 +253,13 @@ jobs:
             "${IMAGE_REGISTRY}/${IMAGE_NAME}@${DIGEST}"
 
   # Publish a GitHub release for commit-driven builds only. Scheduled builds
-  # upgrade packages but do not create releases. Stable releases are normal
-  # releases; unstable releases are prereleases.
+  # upgrade packages but keep the current version and do not create releases.
+  # Stable releases are normal releases; unstable releases are prereleases.
   release:
     name: Create stable release
     runs-on: ubuntu-24.04
-    needs: build_push
-    if: github.event_name != 'schedule'
+    needs: [prepare, build_push]
+    if: needs.prepare.outputs.release == 'true'
 
     permissions:
       contents: write
@@ -190,42 +273,14 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Prepare release version
-        run: |
-          FEDORA_VERSION=$(sed -nE 's|^FROM quay.io/fedora/fedora-bootc:([0-9]+).*|\1|p' Containerfile | head -n1)
-          if [[ ! "${FEDORA_VERSION}" =~ ^[0-9]+$ ]]; then
-            echo "::error::Could not read the Fedora version from Containerfile"
-            exit 1
-          fi
-          echo "VERSION=${FEDORA_VERSION}.${GITHUB_RUN_NUMBER}" >> "${GITHUB_ENV}"
-          echo "TAG=v${FEDORA_VERSION}.${GITHUB_RUN_NUMBER}-stable" >> "${GITHUB_ENV}"
-
-      - name: Find previous release
-        id: previous
-        run: |
-          git fetch --tags --force origin
-          prev=$(git tag --list 'v*-stable' --sort=-creatordate | head -n1)
-          if [ -n "${prev}" ]; then
-            base="${prev}"
-          elif git rev-parse --verify -q 'HEAD~1' >/dev/null; then
-            base="HEAD~1"
-          else
-            base="$(git hash-object -t tree /dev/null)"
-          fi
-          echo "base=${base}" >> "${GITHUB_OUTPUT}"
-          if git diff --quiet "${base}" HEAD; then
-            echo "changed=false" >> "${GITHUB_OUTPUT}"
-          else
-            echo "changed=true" >> "${GITHUB_OUTPUT}"
-          fi
-
       - name: Generate release notes with Copilot
-        if: steps.previous.outputs.changed == 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          BASE: ${{ steps.previous.outputs.base }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          BASE: ${{ needs.prepare.outputs.base }}
         run: |
           set -euo pipefail
+          git fetch --tags --force origin
           npm install -g @github/copilot
           copilot -p "You write release notes for AlyssOS, a Fedora Atomic desktop for regular users. The previous code is at ${BASE} and the new code is at HEAD. Inspect the changes with git diff ${BASE} HEAD and git log ${BASE}..HEAD. Write a concise Markdown list of what changed in this release (Alyss ${VERSION}, stable channel). Explain each change in simple technical English that normal users understand. Group the list under 'New', 'Improved' and 'Fixed' only when they apply. Ignore formatting-only, internal refactor and CI changes. Output only the Markdown list, with no title and no code fences." \
             -s --no-ask-user \
@@ -239,9 +294,10 @@ jobs:
           cat notes.md
 
       - name: Create GitHub release
-        if: steps.previous.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           set -euo pipefail
           if gh release view "${TAG}" >/dev/null 2>&1; then
