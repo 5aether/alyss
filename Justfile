@@ -121,8 +121,9 @@ build $target_image=image_name $tag=default_tag $variant="generic":
     LABELS+=("--label" "org.opencontainers.image.title={{ image_name }}")
     LABELS+=("--label" "org.opencontainers.image.vendor={{ repo_organization }}")
 
-    # Build the image with Podman.
-    PODMAN_BUILD_ARGS=("${BUILD_ARGS[@]}" "${LABELS[@]}" --target "${VARIANT}" --pull=newer --tag "${target_image}:${tag}" --file Containerfile)
+    # Build the image with Podman. Always build from scratch: the daily builds
+    # must fetch the latest packages and the latest Mandara release.
+    PODMAN_BUILD_ARGS=("${BUILD_ARGS[@]}" "${LABELS[@]}" --target "${VARIANT}" --pull=newer --no-cache --tag "${target_image}:${tag}" --file Containerfile)
 
     podman build "${PODMAN_BUILD_ARGS[@]}" .
 

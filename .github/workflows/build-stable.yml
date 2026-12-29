@@ -1,10 +1,17 @@
 ---
 name: Build stable image
-
-# The stable images (generic and NVIDIA) are built only by hand from the
-# default branch. The stable tag is what the installer ISO installs and what
-# GitHub releases publish. The automatic workflow builds only the unstable tag.
 on:
+  push:
+    branches:
+      - stable
+    paths-ignore:
+      - '**/README.md'
+      - 'installer/**'
+      - '.github/workflows/build-iso.yml'
+      - '.github/workflows/build-unstable.yml'
+      - '.github/workflows/promote-unstable-to-stable.yml'
+  schedule:
+    - cron: '00 04 * * *'  # Every day at 04:00 UTC
   workflow_dispatch:
 
 env:
@@ -35,9 +42,11 @@ jobs:
 
     steps:
       # Renovate keeps these action versions pinned and updated.
+      # Files always come from the stable branch.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: stable
           persist-credentials: false
 
       - name: Maximize build space
@@ -85,6 +94,9 @@ jobs:
               "${image}"
           done
 
+      # Build the image from scratch. just build runs Podman with --no-cache,
+      # so the daily build upgrades Fedora packages and reinstalls the latest
+      # Mandara release from GitHub.
       - name: Build Image
         id: build
         run: |
@@ -123,17 +135,14 @@ jobs:
             "${DEFAULT_TAG}" \
             "${ALIAS_TAGS}"
 
-      # Only push from the default branch. The stable tag must come from main.
       - name: Login to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Push To GHCR
-        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         id: push-image
         env:
           ALIAS_TAGS: ${{ steps.gen-build-tags.outputs.alias_tags }}
@@ -149,7 +158,6 @@ jobs:
       # as the SIGNING_SECRET repository secret. See the README for details.
       - name: Sign container image
         id: sign-image
-        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         env:
           COSIGN_EXPERIMENTAL: false
           COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
@@ -160,60 +168,3 @@ jobs:
           # https://github.com/coreos/rpm-ostree/issues/5509
           cosign sign -y --new-bundle-format=false --use-signing-config=false --key env://COSIGN_PRIVATE_KEY \
             "${IMAGE_REGISTRY}/${IMAGE_NAME}@${DIGEST}"
-
-  release:
-    name: Publish GitHub release
-    needs: build_push
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-    runs-on: ubuntu-26.04
-    permissions:
-      contents: write
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-
-      # Publish the version as a GitHub release. The Alyss Update tray reads
-      # the newest vX.Y release tag and notifies the user about it.
-      - name: Publish GitHub release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          # Version is Fedora major.build number, for example 45.31.
-          FEDORA_VERSION=$(sed -nE 's|^FROM quay.io/fedora/fedora-bootc:([0-9]+).*|\1|p' Containerfile | head -n1)
-          VERSION="${FEDORA_VERSION}.${GITHUB_RUN_NUMBER}"
-          tag="v${VERSION}"
-          if gh release view "${tag}" >/dev/null 2>&1; then
-            echo "Release ${tag} already exists."
-            exit 0
-          fi
-          # Carry the installer ISOs over from the previous stable release so
-          # every version release has the ISO files.
-          prev="$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName')"
-          # List the commits since the previous release as the changelog.
-          changes=""
-          if [[ -n "${prev}" && "${prev}" != "${tag}" ]]; then
-            changes="$(gh api "repos/${GH_REPO}/compare/${prev}...${GITHUB_SHA}" \
-              --jq '.commits[] | "- " + (.commit.message | split("\n")[0])')" || true
-          fi
-          NOTES="Alyss ${VERSION} is available."
-          if [[ -n "${changes}" ]]; then
-            NOTES+=$'\n\n'"Changes since ${prev#v}:"$'\n'"${changes}"
-          fi
-          NOTES+=$'\n\n'"Download the installer ISO from the release files below."
-          iso_dir="$(mktemp -d)"
-          iso_files=()
-          if [[ -n "${prev}" && "${prev}" != "${tag}" ]] && \
-            gh release download "${prev}" --dir "${iso_dir}" --pattern 'Alyss-Installer-*.iso*'; then
-            shopt -s nullglob
-            iso_files=("${iso_dir}"/Alyss-Installer-*.iso*)
-          fi
-          gh release create "${tag}" \
-            --title "Alyss ${VERSION}" \
-            --latest \
-            --notes "${NOTES}" \
-            ${iso_files[@]+"${iso_files[@]}"}

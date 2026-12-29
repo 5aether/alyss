@@ -1,31 +1,30 @@
 ---
 name: Build unstable image
 on:
-  pull_request:
-    branches:
-      - main
-  schedule:
-    - cron: '00 10 * * *'  # Every day at 10:00 UTC
   push:
     branches:
-      - main
+      - unstable
     paths-ignore:
       - '**/README.md'
       - 'installer/**'
       - '.github/workflows/build-iso.yml'
       - '.github/workflows/build-stable.yml'
+      - '.github/workflows/promote-unstable-to-stable.yml'
+  schedule:
+    - cron: '00 03 * * *'  # Every day at 03:00 UTC
   workflow_dispatch:
 
 env:
   IMAGE_REGISTRY: "ghcr.io/${{ github.repository_owner }}"  # Do not change this.
+  DEFAULT_TAG: "unstable"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref || github.run_id }}-${{ inputs.brand_name}}-${{ inputs.stream_name }}
+  group: ${{ github.workflow }}-${{ github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
   build_push:
-    name: Build and push image
+    name: Build and push unstable image
     runs-on: ubuntu-26.04
 
     permissions:
@@ -35,8 +34,12 @@ jobs:
 
     steps:
       # Renovate keeps these action versions pinned and updated.
+      # Files always come from the unstable branch.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: unstable
+          persist-credentials: false
 
       - name: Maximize build space
         uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
@@ -97,6 +100,7 @@ jobs:
           done
 
       # Build the generic image for AMD, Intel and other x86_64 hardware.
+      # just build runs Podman with --no-cache, so packages and Mandara are fresh.
       - name: Build Generic Image
         id: build-generic
         run: |
@@ -155,18 +159,14 @@ jobs:
             "${DEFAULT_TAG}" \
             "${ALIAS_TAGS}"
 
-      # Only push images from the default branch, and never from pull requests.
-      # This stops a pull request from publishing a package under this account.
       - name: Login to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Push To GHCR
-        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         id: push-image
         env:
           ALIAS_TAGS: ${{ steps.gen-build-tags.outputs.alias_tags }}
@@ -190,7 +190,6 @@ jobs:
       # as the SIGNING_SECRET repository secret. See the README for details.
       - name: Sign container image
         id: sign-image
-        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         env:
           COSIGN_EXPERIMENTAL: false
           COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
@@ -206,12 +205,9 @@ jobs:
             cosign sign -y --new-bundle-format=false --use-signing-config=false --key env://COSIGN_PRIVATE_KEY "${ref}"
           done
 
-      # NOTE: the unstable workflow does not publish GitHub releases. Only the
-      # manual build-stable workflow publishes releases and installer ISOs.
       - name: Summary
-        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         env:
           TAG: ${{ env.DEFAULT_TAG }}
           VERSION: ${{ env.ALYSS_VERSION }}
         run: |
-          echo "Published unstable images ${IMAGE_REGISTRY}/${IMAGE_NAME}:${TAG} and ${IMAGE_REGISTRY}/${NVIDIA_IMAGE_NAME}:${TAG} (Alyss ${VERSION})."
+          echo "Published ${TAG} images ${IMAGE_REGISTRY}/${IMAGE_NAME}:${TAG} and ${IMAGE_REGISTRY}/${NVIDIA_IMAGE_NAME}:${TAG} (Alyss ${VERSION})."

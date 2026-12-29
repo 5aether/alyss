@@ -1,0 +1,39 @@
+---
+name: Promote unstable to stable
+
+# Manual promotion: merge unstable into stable and push stable.
+# The push to stable starts the stable image build.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: promote-unstable-to-stable
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    name: Merge unstable into stable
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout unstable
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: unstable
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Merge unstable into stable and push
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin unstable stable
+          git checkout -B stable origin/stable
+          if ! git merge --ff-only origin/unstable; then
+            git merge --no-edit origin/unstable
+          fi
+          # Only stable is updated.
+          git push origin HEAD:refs/heads/stable

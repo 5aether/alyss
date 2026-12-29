@@ -89,7 +89,7 @@ if [[ ! -f /usr/bin/alyss-update ]]; then
     echo "ERROR: /usr/bin/alyss-update is missing" >&2
     exit 1
 fi
-if [[ ! -f /usr/share/applications/alyss-update.desktop ]]; then
+if [[ ! -f /usr/share/applications/alyss-updater.desktop ]]; then
     echo "ERROR: missing Alyss Updater desktop file" >&2
     exit 1
 fi
