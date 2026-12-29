@@ -20,6 +20,9 @@ ARG PAYLOAD_IMAGE=ghcr.io/5aether/alyss:stable
 ARG ISO_LABEL=ALYSS_INSTALLER
 # GRUB menu entry name for this installer.
 ARG ISO_ENTRY_NAME="Install Alyss"
+# Alyss version shown by the installer (the workflow sets it to the latest
+# stable release). The ISO installs the stable image from the registry.
+ARG ISO_VERSION=""
 
 # Installer tools and boot media.
 # isomd5sum (implantisomd5) is listed explicitly because image-builder requires
@@ -76,6 +79,37 @@ RUN mkdir -p /usr/lib/image-builder/bootc && \
 RUN printf '%s\n' \
         "bootc --source-imgref registry:${PAYLOAD_IMAGE} --target-imgref ${PAYLOAD_IMAGE}" \
         > /usr/share/anaconda/interactive-defaults.ks
+
+# Brand the installer environment as stable Alyss. Anaconda 45 reads product
+# data from /.buildstamp (IsFinal removes the pre-release badge and warning);
+# newer Anaconda reads os-release. Keep ID=fedora and VERSION_ID so Anaconda's
+# Fedora profile and Fedora tools keep working. PRETTY_NAME sets the window
+# title and NAME the welcome text.
+RUN set -eux; \
+    version="${ISO_VERSION}"; \
+    if [ -z "${version}" ]; then \
+        fedora_version="$(sed -nE 's/^VERSION_ID="?([0-9]+).*/\1/p' /usr/lib/os-release)"; \
+        version="${fedora_version}.1"; \
+    fi; \
+    sed -i -E \
+        -e 's/^NAME=.*/NAME="Alyss"/' \
+        -e "s/^VERSION=.*/VERSION=\"${version}\"/" \
+        -e "s/^PRETTY_NAME=.*/PRETTY_NAME=\"Alyss ${version}\"/" \
+        -e 's/^RELEASE_TYPE=.*/RELEASE_TYPE="stable"/' \
+        /usr/lib/os-release; \
+    grep -q '^RELEASE_TYPE=' /usr/lib/os-release || \
+        printf '%s\n' 'RELEASE_TYPE="stable"' >> /usr/lib/os-release; \
+    printf '%s\n' \
+        '[Main]' \
+        'Product=Alyss' \
+        "Version=${version}" \
+        'IsFinal=True' \
+        'BugURL=https://github.com/5aether/alyss/issues' \
+        > /.buildstamp; \
+    grep -qx 'NAME="Alyss"' /usr/lib/os-release; \
+    grep -qx "PRETTY_NAME=\"Alyss ${version}\"" /usr/lib/os-release; \
+    grep -qx 'RELEASE_TYPE="stable"' /usr/lib/os-release; \
+    grep -qx 'IsFinal=True' /.buildstamp
 
 # ---------------------------------------------------------------------------
 # The following is what `lorax` normally does to make Anaconda work as a live

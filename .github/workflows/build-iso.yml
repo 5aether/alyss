@@ -1,19 +1,12 @@
 ---
 name: Build installer ISO
 
-# The ISO is a light network installer. It installs the published Alyss image
-# from the registry and does not contain the image. The workflow builds one
-# ISO for the generic image and one for the NVIDIA image. It runs only by hand.
+# The ISO is a light network installer. It installs the published stable Alyss
+# image from the registry and does not contain the image. The workflow builds
+# one ISO for the generic image and one for the NVIDIA image. It runs only by
+# hand and always builds stable.
 on:
   workflow_dispatch:
-    inputs:
-      branch:
-        description: Branch to build the ISO from
-        type: choice
-        options:
-          - stable
-          - unstable
-        default: stable
 
 env:
   IMAGE_REGISTRY: "ghcr.io/${{ github.repository_owner }}"
@@ -21,7 +14,7 @@ env:
   ISO_IMAGE_TYPE: "generic-iso"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref || github.run_id }}-${{ inputs.branch }}
+  group: ${{ github.workflow }}-${{ github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -33,7 +26,7 @@ jobs:
     # ubuntu-24.04 (6.17 kernel) works.
     runs-on: ubuntu-24.04
     permissions:
-      contents: read
+      contents: write
       packages: read
     strategy:
       fail-fast: false
@@ -54,13 +47,25 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.branch }}
+          ref: stable
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Prepare environment
         run: |
-          # Lowercase the image URI (GHCR requires lowercase).
-          echo "PAYLOAD_IMAGE=${IMAGE_REGISTRY,,}/${{ matrix.image_name }}:${{ inputs.branch }}" >> "${GITHUB_ENV}"
+          set -euo pipefail
+          # The installer version is the latest stable release for the Fedora
+          # base used by installer/Containerfile.
+          major="$(sed -nE 's/^FROM quay.io/fedora/fedora-bootc:([0-9]+).*/\1/p' installer/Containerfile | head -n1)"
+          latest="$(git tag --list "v${major}.[0-9]*-stable" | sed -nE "s/^v${major}\.([0-9]+)-stable$/\1/p" | sort -n | tail -n1)"
+          if [[ -z "${major}" || -z "${latest}" ]]; then
+            echo "::error::Could not resolve the latest stable Alyss version"
+            exit 1
+          fi
+          echo "ISO_VERSION=${major}.${latest}" >> "${GITHUB_ENV}"
+          # Lowercase the image URI (GHCR requires lowercase). The ISO always
+          # installs the stable image from the registry.
+          echo "PAYLOAD_IMAGE=${IMAGE_REGISTRY,,}/${{ matrix.image_name }}:stable" >> "${GITHUB_ENV}"
           echo "INSTALLER_IMAGE=localhost/alyss-installer-${{ matrix.variant }}:latest" >> "${GITHUB_ENV}"
 
       - name: Maximize build space
@@ -74,8 +79,30 @@ jobs:
             --build-arg PAYLOAD_IMAGE="${PAYLOAD_IMAGE}" \
             --build-arg ISO_LABEL="${{ matrix.iso_label }}" \
             --build-arg ISO_ENTRY_NAME="${{ matrix.entry_name }}" \
+            --build-arg ISO_VERSION="${ISO_VERSION}" \
             -t "${INSTALLER_IMAGE}" \
             -f installer/Containerfile .
+
+      # Fail the build if the installer would show the pre-release badge or
+      # warning, or if the kickstart does not install the stable image.
+      - name: Verify installer branding
+        run: |
+          set -euo pipefail
+          sudo podman run --rm "${INSTALLER_IMAGE}" python3 -c '
+          import sys
+          from pyanaconda.core.product import get_product_values
+
+          product = get_product_values()
+          print(product)
+          assert product.is_final_release, "The installer is marked as pre-release"
+          assert product.name == "Alyss", product
+          assert product.version == sys.argv[1], product
+          ' "${ISO_VERSION}"
+          sudo podman run --rm "${INSTALLER_IMAGE}" cat /usr/lib/os-release
+          sudo podman run --rm "${INSTALLER_IMAGE}" cat /usr/share/anaconda/interactive-defaults.ks
+          sudo podman run --rm "${INSTALLER_IMAGE}" grep -qF -- \
+            "registry:${PAYLOAD_IMAGE} --target-imgref ${PAYLOAD_IMAGE}" \
+            /usr/share/anaconda/interactive-defaults.ks
 
       - name: Build ISO
         id: build
@@ -119,3 +146,21 @@ jobs:
           retention-days: 0
           compression-level: 0
           overwrite: true
+
+      # Attach the ISO to the newest stable release so users get it on the
+      # release page:
+      # https://github.com/<owner>/<repo>/releases/latest/download/<ISO>
+      - name: Publish ISO to latest stable release
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName')"
+          if [[ -z "${tag}" ]]; then
+            echo "::error::No stable release found"
+            exit 1
+          fi
+          echo "Uploading ISO to release ${tag}"
+          gh release upload "${tag}" dist/* --clobber
