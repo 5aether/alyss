@@ -168,3 +168,87 @@ jobs:
           # https://github.com/coreos/rpm-ostree/issues/5509
           cosign sign -y --new-bundle-format=false --use-signing-config=false --key env://COSIGN_PRIVATE_KEY \
             "${IMAGE_REGISTRY}/${IMAGE_NAME}@${DIGEST}"
+
+  # Publish a GitHub release for commit-driven builds only. Scheduled builds
+  # upgrade packages but do not create releases. Stable releases are normal
+  # releases; unstable releases are prereleases.
+  release:
+    name: Create stable release
+    runs-on: ubuntu-24.04
+    needs: build_push
+    if: github.event_name != 'schedule'
+
+    permissions:
+      contents: write
+      copilot-requests: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: stable
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Prepare release version
+        run: |
+          FEDORA_VERSION=$(sed -nE 's|^FROM quay.io/fedora/fedora-bootc:([0-9]+).*|\1|p' Containerfile | head -n1)
+          if [[ ! "${FEDORA_VERSION}" =~ ^[0-9]+$ ]]; then
+            echo "::error::Could not read the Fedora version from Containerfile"
+            exit 1
+          fi
+          echo "VERSION=${FEDORA_VERSION}.${GITHUB_RUN_NUMBER}" >> "${GITHUB_ENV}"
+          echo "TAG=v${FEDORA_VERSION}.${GITHUB_RUN_NUMBER}-stable" >> "${GITHUB_ENV}"
+
+      - name: Find previous release
+        id: previous
+        run: |
+          git fetch --tags --force origin
+          prev=$(git tag --list 'v*-stable' --sort=-creatordate | head -n1)
+          if [ -n "${prev}" ]; then
+            base="${prev}"
+          elif git rev-parse --verify -q 'HEAD~1' >/dev/null; then
+            base="HEAD~1"
+          else
+            base="$(git hash-object -t tree /dev/null)"
+          fi
+          echo "base=${base}" >> "${GITHUB_OUTPUT}"
+          if git diff --quiet "${base}" HEAD; then
+            echo "changed=false" >> "${GITHUB_OUTPUT}"
+          else
+            echo "changed=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Generate release notes with Copilot
+        if: steps.previous.outputs.changed == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BASE: ${{ steps.previous.outputs.base }}
+        run: |
+          set -euo pipefail
+          npm install -g @github/copilot
+          copilot -p "You write release notes for AlyssOS, a Fedora Atomic desktop for regular users. The previous code is at ${BASE} and the new code is at HEAD. Inspect the changes with git diff ${BASE} HEAD and git log ${BASE}..HEAD. Write a concise Markdown list of what changed in this release (Alyss ${VERSION}, stable channel). Explain each change in simple technical English that normal users understand. Group the list under 'New', 'Improved' and 'Fixed' only when they apply. Ignore formatting-only, internal refactor and CI changes. Output only the Markdown list, with no title and no code fences." \
+            -s --no-ask-user \
+            --allow-tool='shell(git:*)' \
+            --deny-tool='shell(git push)' > notes.md
+          if [ ! -s notes.md ]; then
+            echo "::error::Copilot CLI returned empty release notes"
+            exit 1
+          fi
+          echo "Generated release notes:"
+          cat notes.md
+
+      - name: Create GitHub release
+        if: steps.previous.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "Release ${TAG} already exists, skipping."
+            exit 0
+          fi
+          gh release create "${TAG}" \
+            --target "${GITHUB_SHA}" \
+            --title "Alyss ${VERSION} (Stable)" \
+            --notes-file notes.md

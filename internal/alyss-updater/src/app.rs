@@ -441,10 +441,20 @@ impl AppView {
         } else {
             None
         };
+        let new_settings = crate::settings::Settings {
+            auto_updates: self.settings_auto_updates,
+            auto_check: self.settings_auto_check,
+            stable: self.settings_stable,
+        };
+        let save_error = crate::settings::save_settings(&new_settings).err();
         self.settings_orig_auto_updates = self.settings_auto_updates;
         self.settings_orig_auto_check = self.settings_auto_check;
         self.settings_orig_stable = self.settings_stable;
         self.settings_dirty = false;
+        if version.is_some() {
+            // Show the releases of the newly selected channel.
+            self.load_releases(cx);
+        }
         cx.notify();
 
         if auto_updates.is_none() && auto_check.is_none() && version.is_none() {
@@ -453,6 +463,11 @@ impl AppView {
 
         if let Some(stable) = version {
             self.run_in_terminal(cx, move |ctrl, tx| {
+                if let Some(err) = save_error {
+                    let _ = tx.send(RunEvent::Line(format!(
+                        "  ✗ Could not save settings: {err}"
+                    )));
+                }
                 if let Some(enabled) = auto_updates {
                     if let Err(err) = crate::settings::apply_auto_updates(enabled) {
                         let _ = tx.send(RunEvent::Line(format!("  ✗ {err}")));
@@ -469,6 +484,9 @@ impl AppView {
             let (tx, rx) = mpsc::channel();
             thread::spawn(move || {
                 let mut errors = Vec::new();
+                if let Some(err) = save_error {
+                    errors.push(format!("Could not save settings: {err}"));
+                }
                 if let Some(enabled) = auto_updates {
                     if let Err(err) = crate::settings::apply_auto_updates(enabled) {
                         errors.push(err);
@@ -551,9 +569,10 @@ impl AppView {
         self.releases = ReleasesState::Loading;
         self.expanded_release = None;
         cx.notify();
+        let stable = self.settings_stable;
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
-            let _ = tx.send(fetch_releases());
+            let _ = tx.send(fetch_releases(stable));
         });
         cx.spawn(async move |this, cx| {
             let mut result: Option<Result<Vec<crate::releases::Release>, String>> = None;

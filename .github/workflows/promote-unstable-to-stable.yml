@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: promote-unstable-to-stable
@@ -26,14 +27,23 @@ jobs:
           persist-credentials: true
 
       - name: Merge unstable into stable and push
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch origin unstable stable
           git checkout -B stable origin/stable
+          before=$(git rev-parse HEAD)
           if ! git merge --ff-only origin/unstable; then
             git merge --no-edit origin/unstable
           fi
+          after=$(git rev-parse HEAD)
           # Only stable is updated.
           git push origin HEAD:refs/heads/stable
+          # A push made with GITHUB_TOKEN does not start other workflows, so
+          # start the stable build by hand when stable received new commits.
+          if [ "${before}" != "${after}" ]; then
+            gh workflow run build-stable.yml --ref stable
+          fi

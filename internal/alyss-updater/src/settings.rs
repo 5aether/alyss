@@ -129,17 +129,94 @@ fn detect_stable() -> bool {
     true
 }
 
+#[derive(Default)]
+struct SavedSettings {
+    auto_updates: Option<bool>,
+    auto_check: Option<bool>,
+    stable: Option<bool>,
+}
+
+fn config_path() -> PathBuf {
+    let base = std::env::var("XDG_CONFIG_HOME")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
+            PathBuf::from(home).join(".config")
+        });
+    base.join("alyss").join("updater.toml")
+}
+
+fn parse_bool(value: &str) -> Option<bool> {
+    match value.trim().trim_matches('"').to_ascii_lowercase().as_str() {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    }
+}
+
+fn parse_saved(text: &str) -> SavedSettings {
+    let mut saved = SavedSettings::default();
+    for raw in text.lines() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let parsed = parse_bool(value);
+        match key.trim() {
+            "auto_updates" => saved.auto_updates = parsed,
+            "auto_check" => saved.auto_check = parsed,
+            "stable" => saved.stable = parsed,
+            _ => {}
+        }
+    }
+    saved
+}
+
+fn read_saved() -> SavedSettings {
+    fs::read_to_string(config_path())
+        .map(|text| parse_saved(&text))
+        .unwrap_or_default()
+}
+
+/// Save all updater settings to ~/.config/alyss/updater.toml.
+pub(crate) fn save_settings(settings: &Settings) -> Result<(), String> {
+    let path = config_path();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("could not create {}: {e}", parent.display()))?;
+    }
+    let text = format!(
+        "# Alyss Updater settings\nauto_updates = {}\nauto_check = {}\nstable = {}\n",
+        settings.auto_updates, settings.auto_check, settings.stable
+    );
+    let tmp = path.with_extension("toml.tmp");
+    fs::write(&tmp, text).map_err(|e| format!("could not write {}: {e}", tmp.display()))?;
+    fs::rename(&tmp, &path).map_err(|e| format!("could not write {}: {e}", path.display()))
+}
+
 pub(crate) fn load_settings() -> Settings {
-    // Automatic updates are on only when the bootc update timer is enabled
+    let saved = read_saved();
+    // Use the saved value when it exists. Otherwise fall back to the system:
+    // automatic updates are on only when the bootc update timer is enabled
     // and not masked.
-    let auto_updates = unit_enabled("--system", AUTO_TIMER).unwrap_or(false);
+    let auto_updates = saved
+        .auto_updates
+        .unwrap_or_else(|| unit_enabled("--system", AUTO_TIMER).unwrap_or(false));
     // The image enables the user timer by default. If it cannot be queried,
     // keep the default on.
-    let auto_check = unit_enabled("--user", CHECK_TIMER).unwrap_or(true);
+    let auto_check = saved
+        .auto_check
+        .unwrap_or_else(|| unit_enabled("--user", CHECK_TIMER).unwrap_or(true));
+    let stable = saved.stable.unwrap_or_else(detect_stable);
     Settings {
         auto_updates,
         auto_check,
-        stable: detect_stable(),
+        stable,
     }
 }
 
@@ -224,7 +301,33 @@ fn current_version() -> (u32, u32) {
     (0, 0)
 }
 
-fn latest_version() -> Option<(u32, u32)> {
+fn parse_latest_release(json: &str, stable: bool) -> Option<(u32, u32)> {
+    let value: serde_json::Value = serde_json::from_str(json).ok()?;
+    let items = value.as_array()?;
+    let mut best: Option<(u32, u32)> = None;
+    for item in items {
+        if item.get("draft").and_then(|v| v.as_bool()).unwrap_or(false) {
+            continue;
+        }
+        let prerelease = item
+            .get("prerelease")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        // Stable releases are normal releases; unstable releases are prereleases.
+        if prerelease == stable {
+            continue;
+        }
+        let tag = item.get("tag_name").and_then(|v| v.as_str()).unwrap_or("");
+        if let Some(version) = parse_version(tag) {
+            if best.map(|b| version > b).unwrap_or(true) {
+                best = Some(version);
+            }
+        }
+    }
+    best
+}
+
+fn latest_version(stable: bool) -> Option<(u32, u32)> {
     let output = Command::new("curl")
         .args([
             "--proto",
@@ -233,7 +336,11 @@ fn latest_version() -> Option<(u32, u32)> {
             "-fsSL",
             "--max-time",
             "15",
-            &format!("https://github.com/{REPO}/releases.atom"),
+            "-H",
+            "Accept: application/vnd.github+json",
+            "-H",
+            "User-Agent: alyss-updater",
+            &format!("https://api.github.com/repos/{REPO}/releases?per_page=100"),
         ])
         .stdin(Stdio::null())
         .output()
@@ -241,22 +348,8 @@ fn latest_version() -> Option<(u32, u32)> {
     if !output.status.success() {
         return None;
     }
-    let atom = String::from_utf8_lossy(&output.stdout);
-    let marker = "/releases/tag/";
-    let mut best: Option<(u32, u32)> = None;
-    let mut rest: &str = &atom;
-    while let Some(pos) = rest.find(marker) {
-        rest = &rest[pos + marker.len()..];
-        let end = rest
-            .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == 'v'))
-            .unwrap_or(rest.len());
-        if let Some(version) = parse_version(&rest[..end]) {
-            if best.map(|b| version > b).unwrap_or(true) {
-                best = Some(version);
-            }
-        }
-    }
-    best
+    let text = String::from_utf8_lossy(&output.stdout);
+    parse_latest_release(&text, stable)
 }
 
 fn notified_path() -> PathBuf {
@@ -289,7 +382,7 @@ pub(crate) fn run_check() -> i32 {
     if !settings.auto_check {
         return 0;
     }
-    let Some(latest) = latest_version() else {
+    let Some(latest) = latest_version(settings.stable) else {
         return 0;
     };
     let current = current_version();
@@ -329,24 +422,24 @@ mod tests {
     }
 
     #[test]
-    fn picks_latest_atom_tag() {
-        let atom = "href=\"https://github.com/5aether/alyss/releases/tag/v45.50\" \
-                    href=\"https://github.com/5aether/alyss/releases/tag/v45.51\" \
-                    href=\"https://github.com/5aether/alyss/releases/tag/v45.9\"";
-        let marker = "/releases/tag/";
-        let mut best: Option<(u32, u32)> = None;
-        let mut rest = atom;
-        while let Some(pos) = rest.find(marker) {
-            rest = &rest[pos + marker.len()..];
-            let end = rest
-                .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == 'v'))
-                .unwrap_or(rest.len());
-            if let Some(version) = parse_version(&rest[..end]) {
-                if best.map(|b| version > b).unwrap_or(true) {
-                    best = Some(version);
-                }
-            }
-        }
-        assert_eq!(best, Some((45, 51)));
+    fn picks_latest_release_for_channel() {
+        let json = r#"[
+            {"tag_name":"v45.50-stable","draft":false,"prerelease":false},
+            {"tag_name":"v45.51-unstable","draft":false,"prerelease":true},
+            {"tag_name":"v45.49-stable","draft":false,"prerelease":false},
+            {"tag_name":"v99.1-stable","draft":true,"prerelease":false}
+        ]"#;
+        assert_eq!(parse_latest_release(json, true), Some((45, 50)));
+        assert_eq!(parse_latest_release(json, false), Some((45, 51)));
+    }
+
+    #[test]
+    fn parses_saved_settings() {
+        let saved = parse_saved("# comment\nauto_updates = true\nauto_check = false\nstable = true\n");
+        assert_eq!(saved.auto_updates, Some(true));
+        assert_eq!(saved.auto_check, Some(false));
+        assert_eq!(saved.stable, Some(true));
+        let empty = parse_saved("unknown = 1\n");
+        assert!(empty.auto_updates.is_none());
     }
 }
