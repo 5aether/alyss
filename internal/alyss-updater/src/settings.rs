@@ -352,6 +352,104 @@ fn latest_version(stable: bool) -> Option<(u32, u32)> {
     parse_latest_release(&text, stable)
 }
 
+/// Parse the booted image digest from `bootc status --json`.
+fn parse_booted_digest(json: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(json).ok()?;
+    let digest = value
+        .get("status")?
+        .get("booted")?
+        .get("image")?
+        .get("imageDigest")?
+        .as_str()?;
+    if digest.starts_with("sha256:") {
+        Some(digest.to_string())
+    } else {
+        None
+    }
+}
+
+fn booted_image_digest() -> Option<String> {
+    let output = Command::new("bootc")
+        .args(["status", "--json"])
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    parse_booted_digest(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn parse_ghcr_token(json: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(json).ok()?;
+    value
+        .get("token")
+        .or_else(|| value.get("access_token"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+}
+
+fn parse_manifest_digest(headers: &str) -> Option<String> {
+    let mut digest = None;
+    for line in headers.lines() {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        if name.trim().eq_ignore_ascii_case("docker-content-digest") {
+            let value = value.trim();
+            if value.starts_with("sha256:") {
+                digest = Some(value.to_string());
+            }
+        }
+    }
+    digest
+}
+
+/// Digest that the registry serves for the image of the selected channel.
+fn remote_image_digest(stable: bool) -> Option<String> {
+    let reference = image_reference(stable);
+    let (image, tag) = reference.rsplit_once(':')?;
+    let repo = image.strip_prefix("ghcr.io/")?;
+    let token_output = Command::new("curl")
+        .args([
+            "--proto",
+            "=https",
+            "--tlsv1.2",
+            "-fsSL",
+            "--max-time",
+            "15",
+            &format!("https://ghcr.io/token?service=ghcr.io&scope=repository:{repo}:pull"),
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    if !token_output.status.success() {
+        return None;
+    }
+    let token = parse_ghcr_token(&String::from_utf8_lossy(&token_output.stdout))?;
+    let headers_output = Command::new("curl")
+        .args([
+            "--proto",
+            "=https",
+            "--tlsv1.2",
+            "-fsSLI",
+            "--max-time",
+            "15",
+            "-H",
+            &format!("Authorization: Bearer {token}"),
+            "-H",
+            "Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.docker.distribution.manifest.list.v2+json",
+            &format!("https://ghcr.io/v2/{repo}/manifests/{tag}"),
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    if !headers_output.status.success() {
+        return None;
+    }
+    parse_manifest_digest(&String::from_utf8_lossy(&headers_output.stdout))
+}
+
 fn notified_path() -> PathBuf {
     let base = std::env::var("XDG_STATE_HOME")
         .map(PathBuf::from)
@@ -372,7 +470,9 @@ fn send_notification(summary: &str, body: &str) -> bool {
 }
 
 /// Entry point for `alyss-updater --check`. Sends a notification when a newer
-/// Alyss release exists. Does nothing when automatic checking is disabled.
+/// Alyss release exists or when the registry image of the selected channel
+/// has a new digest (daily rebuilds without a new release). Does nothing when
+/// automatic checking is disabled.
 pub(crate) fn run_check() -> i32 {
     if which("curl").is_none() {
         return 0;
@@ -382,29 +482,47 @@ pub(crate) fn run_check() -> i32 {
     if !settings.auto_check {
         return 0;
     }
-    let Some(latest) = latest_version(settings.stable) else {
-        return 0;
-    };
     let current = current_version();
-    if latest <= current {
+    let latest = latest_version(settings.stable);
+    let release_update = latest.map(|l| l > current).unwrap_or(false);
+    let remote_digest = remote_image_digest(settings.stable);
+    let digest_update = match (remote_digest.as_deref(), booted_image_digest()) {
+        (Some(remote), Some(booted)) => remote != booted,
+        _ => false,
+    };
+    if !release_update && !digest_update {
         return 0;
     }
-    let latest_text = format!("{}.{}", latest.0, latest.1);
+    let latest_text = latest
+        .map(|(major, minor)| format!("{major}.{minor}"))
+        .unwrap_or_else(|| format!("{}.{}", current.0, current.1));
+    let key = format!(
+        "{} {}",
+        latest_text,
+        remote_digest.as_deref().unwrap_or("")
+    );
     let path = notified_path();
     if let Ok(previous) = fs::read_to_string(&path) {
-        if previous.trim() == latest_text {
+        if previous.trim() == key {
             return 0;
         }
     }
-    let summary = format!("New Alyss update: {latest_text}");
-    let body = format!(
-        "Version {latest_text} is available. Open Alyss Updater to install it."
-    );
+    let (summary, body) = if release_update {
+        (
+            format!("New Alyss update: {latest_text}"),
+            format!("Version {latest_text} is available. Open Alyss Updater to install it."),
+        )
+    } else {
+        (
+            "New Alyss update available".to_string(),
+            "A new system image is available. Open Alyss Updater to install it.".to_string(),
+        )
+    };
     if send_notification(&summary, &body) {
         if let Some(parent) = path.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        let _ = fs::write(&path, format!("{latest_text}\n"));
+        let _ = fs::write(&path, format!("{key}\n"));
     }
     0
 }
@@ -441,5 +559,19 @@ mod tests {
         assert_eq!(saved.stable, Some(true));
         let empty = parse_saved("unknown = 1\n");
         assert!(empty.auto_updates.is_none());
+    }
+
+    #[test]
+    fn parses_image_digests() {
+        let status = r#"{"status":{"booted":{"image":{"imageDigest":"sha256:abc123"}}}}"#;
+        assert_eq!(parse_booted_digest(status).as_deref(), Some("sha256:abc123"));
+        assert_eq!(parse_booted_digest("{}"), None);
+        let headers = "HTTP/1.1 200 OK\r\nDocker-Content-Digest: sha256:feed\r\n";
+        assert_eq!(parse_manifest_digest(headers).as_deref(), Some("sha256:feed"));
+        assert_eq!(
+            parse_ghcr_token(r#"{"token":"tok"}"#).as_deref(),
+            Some("tok")
+        );
+        assert_eq!(parse_ghcr_token("nope"), None);
     }
 }
