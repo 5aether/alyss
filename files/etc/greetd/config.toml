@@ -1,8 +1,8 @@
-# greetd runs Mandara Login in cage as the login screen.
+# greetd runs Mandara Login in Niri as the login screen.
 # Niri is the Wayland session offered after login.
 [terminal]
 vt = 1
 
 [default_session]
-command = "/usr/bin/mandara greeter handoff -- cage -s -m last -- /usr/bin/mandara greeter"
+command = "/usr/bin/mandara greeter handoff -- niri -c /etc/skel/.config/niri/greeter.kdl"
 user = "greetd"

@@ -1,0 +1,19 @@
+// Niri as the login screen's compositor (# Managed by `mandara greeter install`).
+hotkey-overlay { skip-at-startup; }
+prefer-no-csd
+animations { off; }
+spawn-at-startup "sh" "-c" "/usr/bin/mandara greeter; niri msg action quit --skip-confirmation"
+window-rule { open-fullscreen true; }
+
+// Monitors are managed by you. If you remove these blocks, Niri uses its
+// automatic layout. Copy an output block for each monitor and use the name
+// from `niri msg outputs` (for example DP-1 or HDMI-A-1). Set the mode and
+// position you want, or set `off` to turn that monitor off. The blocks below
+// are examples.
+output "DP-1" {
+    mode "2560x1440@144.000"
+    position x=0 y=0
+}
+output "DP-2" {
+    off
+}

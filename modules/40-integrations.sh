@@ -2,7 +2,7 @@
 # System files, login manager, services and default user settings.
 set -euo pipefail
 
-# greetd is the login manager and cage runs Mandara Login in kiosk mode.
+# greetd is the login manager and Niri runs Mandara Login.
 dnf5 install -y --setopt=install_weak_deps=False greetd cage
 
 # Bazaar (a Flatpak app) is the only app store. Remove other app store programs
