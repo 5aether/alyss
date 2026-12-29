@@ -56,7 +56,7 @@ jobs:
           set -euo pipefail
           # The installer version is the latest stable release for the Fedora
           # base used by installer/Containerfile.
-          major="$(sed -nE 's/^FROM quay.io/fedora/fedora-bootc:([0-9]+).*/\1/p' installer/Containerfile | head -n1)"
+          major="$(sed -nE 's|^FROM quay\.io/fedora/fedora-bootc:([0-9]+).*|\1|p' installer/Containerfile | head -n1)"
           latest="$(git tag --list "v${major}.[0-9]*-stable" | sed -nE "s/^v${major}\.([0-9]+)-stable$/\1/p" | sort -n | tail -n1)"
           if [[ -z "${major}" || -z "${latest}" ]]; then
             echo "::error::Could not resolve the latest stable Alyss version"
