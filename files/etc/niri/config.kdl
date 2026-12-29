@@ -23,7 +23,6 @@ window-rule {
 }
 
 window-rule {
-    match title="Alyss Updater"
     match app-id="alyss-updater"
     
     open-floating true
