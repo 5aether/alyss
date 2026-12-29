@@ -2,9 +2,11 @@
 name: Build installer ISO
 
 # The ISO is a light network installer. It installs the published stable Alyss
-# image from the registry and does not contain the image. The workflow builds
-# one ISO for the generic image and one for the NVIDIA image. It runs only by
-# hand and always builds stable.
+# image from the registry and does not contain the image. One ISO serves both
+# editions: the boot menu offers Generic and NVIDIA, and the installer pulls
+# the matching stable image from the registry. The ISO is named with the build
+# date (alyss-YYYYMMDD.iso). The workflow runs only by hand and always builds
+# stable.
 on:
   workflow_dispatch:
 
@@ -19,7 +21,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build installer ISO (${{ matrix.variant }})
+    name: Build installer ISO
     # Deliberately NOT ubuntu-26.04: its 7.0 kernel makes osbuild fail at
     # org.osbuild.container-deploy with "mount:
     # /run/osbuild/containers/storage: permission denied".
@@ -28,20 +30,6 @@ jobs:
     permissions:
       contents: write
       packages: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - variant: generic
-            image_name: alyss
-            iso_name: Alyss-Installer-Generic
-            iso_label: ALYSS_GENERIC
-            entry_name: Install Alyss
-          - variant: nvidia
-            image_name: alyss-nvidia
-            iso_name: Alyss-Installer-NVIDIA
-            iso_label: ALYSS_NVIDIA
-            entry_name: Install Alyss (NVIDIA)
 
     steps:
       - name: Checkout
@@ -57,16 +45,19 @@ jobs:
           # The installer version is the latest stable release for the Fedora
           # base used by installer/Containerfile.
           major="$(sed -nE 's|^FROM quay\.io/fedora/fedora-bootc:([0-9]+).*|\1|p' installer/Containerfile | head -n1)"
-          latest="$(git tag --list "v${major}.[0-9]*-stable" | sed -nE "s/^v${major}\.([0-9]+)-stable$/\1/p" | sort -n | tail -n1)"
+          latest="$(git tag --list "v${major}.[0-9]*-stable" | sed -nE "s/^v${major}\\.([0-9]+)-stable$/\\1/p" | sort -n | tail -n1)"
           if [[ -z "${major}" || -z "${latest}" ]]; then
             echo "::error::Could not resolve the latest stable Alyss version"
             exit 1
           fi
           echo "ISO_VERSION=${major}.${latest}" >> "${GITHUB_ENV}"
-          # Lowercase the image URI (GHCR requires lowercase). The ISO always
-          # installs the stable image from the registry.
-          echo "PAYLOAD_IMAGE=${IMAGE_REGISTRY,,}/${{ matrix.image_name }}:stable" >> "${GITHUB_ENV}"
-          echo "INSTALLER_IMAGE=localhost/alyss-installer-${{ matrix.variant }}:latest" >> "${GITHUB_ENV}"
+          # The ISO is named with the build date (UTC).
+          echo "ISO_FILENAME=alyss-$(date -u +%Y%m%d).iso" >> "${GITHUB_ENV}"
+          # Lowercase the image URIs (GHCR requires lowercase). The ISO always
+          # installs the stable images from the registry.
+          echo "PAYLOAD_IMAGE=${IMAGE_REGISTRY,,}/alyss:stable" >> "${GITHUB_ENV}"
+          echo "NVIDIA_IMAGE=${IMAGE_REGISTRY,,}/alyss-nvidia:stable" >> "${GITHUB_ENV}"
+          echo "INSTALLER_IMAGE=localhost/alyss-installer:latest" >> "${GITHUB_ENV}"
 
       - name: Maximize build space
         uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
@@ -77,14 +68,15 @@ jobs:
         run: |
           sudo podman build \
             --build-arg PAYLOAD_IMAGE="${PAYLOAD_IMAGE}" \
-            --build-arg ISO_LABEL="${{ matrix.iso_label }}" \
-            --build-arg ISO_ENTRY_NAME="${{ matrix.entry_name }}" \
+            --build-arg NVIDIA_IMAGE="${NVIDIA_IMAGE}" \
+            --build-arg ISO_LABEL="ALYSS_INSTALLER" \
             --build-arg ISO_VERSION="${ISO_VERSION}" \
             -t "${INSTALLER_IMAGE}" \
             -f installer/Containerfile .
 
       # Fail the build if the installer would show the pre-release badge or
-      # warning, or if the kickstart does not install the stable image.
+      # warning, if the boot menu lacks an edition, or if the kickstart does
+      # not install the stable images.
       - name: Verify installer branding
         run: |
           set -euo pipefail
@@ -103,6 +95,19 @@ jobs:
           sudo podman run --rm "${INSTALLER_IMAGE}" grep -qF -- \
             "registry:${PAYLOAD_IMAGE} --target-imgref ${PAYLOAD_IMAGE}" \
             /usr/share/anaconda/interactive-defaults.ks
+          sudo podman run --rm "${INSTALLER_IMAGE}" cat \
+            /etc/systemd/system/alyss-variant.service
+          sudo podman run --rm "${INSTALLER_IMAGE}" grep -qF -- \
+            "${NVIDIA_IMAGE}" /etc/systemd/system/alyss-variant.service
+          sudo podman run --rm "${INSTALLER_IMAGE}" test -L \
+            /etc/systemd/system/anaconda.target.wants/alyss-variant.service
+          sudo podman run --rm "${INSTALLER_IMAGE}" cat \
+            /usr/lib/image-builder/bootc/iso.yaml
+          sudo podman run --rm "${INSTALLER_IMAGE}" grep -qF -- \
+            'alyss.variant=nvidia' /usr/lib/image-builder/bootc/iso.yaml
+          # Both GRUB entries must be present.
+          entries="$(sudo podman run --rm "${INSTALLER_IMAGE}" grep -c '^    - name: ' /usr/lib/image-builder/bootc/iso.yaml)"
+          test "${entries}" -eq 2
 
       - name: Build ISO
         id: build
@@ -132,15 +137,15 @@ jobs:
             exit 1
           fi
           mkdir -p dist
-          mv "${isos[0]}" "dist/${{ matrix.iso_name }}.iso"
-          (cd dist && sha256sum "${{ matrix.iso_name }}.iso" > "${{ matrix.iso_name }}.iso.sha256")
+          mv "${isos[0]}" "dist/${ISO_FILENAME}"
+          (cd dist && sha256sum "${ISO_FILENAME}" > "${ISO_FILENAME}.sha256")
           ls -lh dist
           echo "output-directory=${PWD}/dist" >> "${GITHUB_OUTPUT}"
 
       - name: Upload ISO to Job Artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: alyss-installer-iso-${{ matrix.variant }}
+          name: alyss-installer-iso
           path: ${{ steps.package.outputs.output-directory }}
           if-no-files-found: error
           retention-days: 0
@@ -149,7 +154,7 @@ jobs:
 
       # Attach the ISO to the newest stable release so users get it on the
       # release page:
-      # https://github.com/<owner>/<repo>/releases/latest/download/<ISO>
+      # https://github.com/<owner>/<repo>/releases/latest
       - name: Publish ISO to latest stable release
         if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         env:
@@ -162,5 +167,15 @@ jobs:
             echo "::error::No stable release found"
             exit 1
           fi
-          echo "Uploading ISO to release ${tag}"
+          echo "Uploading ${ISO_FILENAME} to release ${tag}"
           gh release upload "${tag}" dist/* --clobber
+          # Remove ISO files from older builds (old names and old dates).
+          gh release view "${tag}" --json assets --jq '.assets[].name' |
+            while read -r name; do
+              case "${name}" in
+                "${ISO_FILENAME}"|"${ISO_FILENAME}.sha256") ;;
+                Alyss-Installer-*.iso|Alyss-Installer-*.iso.sha256|alyss-*.iso|alyss-*.iso.sha256)
+                  echo "Removing old asset ${name}"
+                  gh release delete-asset "${tag}" "${name}" --yes ;;
+              esac
+            done

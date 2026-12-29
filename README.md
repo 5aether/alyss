@@ -24,17 +24,22 @@
 
 Download the ISO directly. No build needed.
 
-| Edition | ISO | Checksum |
-|:--|:--|:--|
-| **Generic** (AMD, Intel and other x86_64) | **[Download Alyss-Installer-Generic.iso](https://github.com/5aether/alyss/releases/latest/download/Alyss-Installer-Generic.iso)** | [SHA-256](https://github.com/5aether/alyss/releases/latest/download/Alyss-Installer-Generic.iso.sha256) |
-| **NVIDIA** (RTX 20/30/40/50, GTX 16) | **[Download Alyss-Installer-NVIDIA.iso](https://github.com/5aether/alyss/releases/latest/download/Alyss-Installer-NVIDIA.iso)** | [SHA-256](https://github.com/5aether/alyss/releases/latest/download/Alyss-Installer-NVIDIA.iso.sha256) |
+There is one ISO for both editions. Its file name has the build date, for
+example `alyss-20261229.iso`. At boot, the installer menu lets you choose
+**Generic** (AMD, Intel and other x86_64) or **NVIDIA** (RTX 20/30/40/50,
+GTX 16).
 
-The ISO is a small network installer. It installs the **stable** version of Alyss. You need internet during the install.
+**[Download the latest installer ISO from the releases page](https://github.com/5aether/alyss/releases/latest)**
+
+The ISO is a small network installer. It does not contain the system image.
+It downloads the **stable** image from the registry during the install:
+`ghcr.io/5aether/alyss:stable` or `ghcr.io/5aether/alyss-nvidia:stable`. You
+need internet during the install.
 
 Write it to a USB drive with **Fedora Media Writer**, or with:
 
 ```bash
-sudo dd if=Alyss-Installer-Generic.iso of=/dev/sdX bs=4M status=progress oflag=sync
+sudo dd if=alyss-YYYYMMDD.iso of=/dev/sdX bs=4M status=progress oflag=sync
 ```
 
 Check the device name with `lsblk` first. `/dev/sdX` is only an example.

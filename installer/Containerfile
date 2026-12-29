@@ -16,10 +16,10 @@ FROM quay.io/fedora/fedora-bootc:45
 # --build-arg. The ISO installs the stable image. To use the unstable image,
 # rebase the system with: sudo bootc switch ghcr.io/5aether/alyss:unstable
 ARG PAYLOAD_IMAGE=ghcr.io/5aether/alyss:stable
-# Used both as the ISO volume label and in the GRUB entry below; keep them in sync.
+# The NVIDIA image installed when the NVIDIA GRUB entry is selected.
+ARG NVIDIA_IMAGE=ghcr.io/5aether/alyss-nvidia:stable
+# Used both as the ISO volume label and in the GRUB entries below; keep them in sync.
 ARG ISO_LABEL=ALYSS_INSTALLER
-# GRUB menu entry name for this installer.
-ARG ISO_ENTRY_NAME="Install Alyss"
 # Alyss version shown by the installer (the workflow sets it to the latest
 # stable release). The ISO installs the stable image from the registry.
 ARG ISO_VERSION=""
@@ -63,22 +63,44 @@ RUN dnf5 remove -y python3-botocore
 
 RUN mkdir -p /boot/efi && cp -ra /usr/lib/efi/*/*/EFI /boot/efi
 
-# ISO GRUB boot menu.
+# ISO GRUB boot menu. One ISO serves both editions: the Generic entry
+# installs the generic stable image, the NVIDIA entry installs the NVIDIA
+# stable image (the kernel argument selects the kickstart below).
 RUN mkdir -p /usr/lib/image-builder/bootc && \
     printf '%s\n' \
         "label: \"${ISO_LABEL}\"" \
         "grub2:" \
         "  entries:" \
-        "    - name: \"${ISO_ENTRY_NAME}\"" \
+        "    - name: \"Install Alyss (Generic)\"" \
         "      linux: \"/images/pxeboot/vmlinuz inst.stage2=hd:LABEL=${ISO_LABEL} console=tty0 inst.graphical enforcing=0 rhgb quiet\"" \
+        "      initrd: \"/images/pxeboot/initrd.img\"" \
+        "    - name: \"Install Alyss (NVIDIA)\"" \
+        "      linux: \"/images/pxeboot/vmlinuz inst.stage2=hd:LABEL=${ISO_LABEL} console=tty0 inst.graphical enforcing=0 rhgb quiet alyss.variant=nvidia\"" \
         "      initrd: \"/images/pxeboot/initrd.img\"" \
         > /usr/lib/image-builder/bootc/iso.yaml
 
-# Tell Anaconda to install the bootc image from the registry. --target-imgref
-# makes the installed system track the registry image for updates.
+# Tell Anaconda to install the generic bootc image from the registry.
+# --target-imgref makes the installed system track the registry image for
+# updates. A systemd unit switches the kickstart to the NVIDIA image when the
+# NVIDIA GRUB entry (alyss.variant=nvidia) is selected.
 RUN printf '%s\n' \
         "bootc --source-imgref registry:${PAYLOAD_IMAGE} --target-imgref ${PAYLOAD_IMAGE}" \
-        > /usr/share/anaconda/interactive-defaults.ks
+        > /usr/share/anaconda/interactive-defaults.ks && \
+    printf '%s\n' \
+        '[Unit]' \
+        'Description=Select the Alyss NVIDIA image' \
+        'ConditionKernelCommandLine=alyss.variant=nvidia' \
+        'Before=anaconda.service' \
+        '[Service]' \
+        'Type=oneshot' \
+        'RemainAfterExit=yes' \
+        "ExecStart=/usr/bin/sed -i -e 's|${PAYLOAD_IMAGE}|${NVIDIA_IMAGE}|g' /usr/share/anaconda/interactive-defaults.ks" \
+        '[Install]' \
+        'WantedBy=anaconda.target' \
+        > /etc/systemd/system/alyss-variant.service && \
+    systemctl enable alyss-variant.service && \
+    grep -qF "${PAYLOAD_IMAGE}" /usr/share/anaconda/interactive-defaults.ks && \
+    grep -qF "${NVIDIA_IMAGE}" /etc/systemd/system/alyss-variant.service
 
 # Brand the installer environment as stable Alyss. Anaconda 45 reads product
 # data from /.buildstamp (IsFinal removes the pre-release badge and warning);
