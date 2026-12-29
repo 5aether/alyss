@@ -30,10 +30,40 @@ if [[ -z $TAG || $TAG == latest || ! $TAG =~ ^GE-Proton[0-9A-Za-z._-]+$ ]]; then
 fi
 ok "Latest release: $TAG"
 
+# Custom Shaders Patch checks its signed dwrite.dll with wintrust's
+# CryptSIPVerifyIndirectData. Wine's stub fails, so No Hesi shows the player as
+# offline. Replace GE-Proton's wintrust.dll with the patched build shipped in
+# /usr/share/alyss/nohesi. Each new GE-Proton folder needs this again.
+apply_wintrust_fix() {
+    local dst="$TOOL/files/lib/wine/x86_64-windows/wintrust.dll"
+    local src=/usr/share/alyss/nohesi/wintrust.dll
+    if [[ ! -f $dst ]]; then
+        warn "wintrust.dll not found in $TOOL"
+        return 1
+    fi
+    if grep -qa 'unknown digest algorithm' "$dst"; then
+        ok "The wintrust fix is present in $TAG"
+        return 0
+    fi
+    if [[ ! -f $src ]] || ! grep -qa 'unknown digest algorithm' "$src"; then
+        warn "The patched wintrust.dll is missing from /usr/share/alyss/nohesi"
+        return 1
+    fi
+    [[ -f $dst.orig ]] || cp -p "$dst" "$dst.orig" 2>/dev/null || true
+    if cp -f "$src" "$dst.nh-new" && mv -f "$dst.nh-new" "$dst"; then
+        ok "The wintrust fix is applied to $TAG"
+        return 0
+    fi
+    rm -f "$dst.nh-new"
+    warn "Could not replace $dst"
+    return 1
+}
+
 DEST="$STEAM/compatibilitytools.d"
 TOOL="$DEST/$TAG"
 if [[ -x $TOOL/proton ]]; then
     ok "$TAG is already installed: $TOOL"
+    apply_wintrust_fix || fail "The wintrust fix is missing from $TAG."
     exit 0
 fi
 
@@ -62,4 +92,5 @@ fi
 rm -f "$tgz"
 [[ -x $TOOL/proton ]] || fail "$TAG was not installed correctly."
 ok "$TAG is installed: $TOOL"
+apply_wintrust_fix || fail "The wintrust fix is missing from $TAG."
 note "Restart Steam and select $TAG for Assetto Corsa in Properties > Compatibility."
