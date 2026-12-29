@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Alyss Update
+Name=Alyss Updater
 Comment=Update all of your system in a second.
 Exec=alyss-updater
 Icon=alyss-alt
