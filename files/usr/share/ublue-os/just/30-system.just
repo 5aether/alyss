@@ -43,3 +43,9 @@ set-fnmode:
 set-hostname NAME="":
     #!/usr/bin/bash
     exec /usr/libexec/alyss/set-hostname.sh "$@"
+
+# Configure the monitors of the Mandara greeter. It reads the current Niri outputs and lets you toggle and change every monitor setting.
+[group("system")]
+configure-greeter-monitors:
+    #!/usr/bin/bash
+    exec /usr/libexec/alyss/configure-greeter-monitors.sh
