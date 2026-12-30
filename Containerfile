@@ -20,6 +20,15 @@ RUN dnf5 install -y --setopt=install_weak_deps=False curl-minimal && \
     curl -fsSL --retry 3 -o /alyss-updater "${UPDATER_URL}" && \
     chmod 0755 /alyss-updater
 
+# Download the Alyss Utilities GUI binary. The alyss-utilities repository builds
+# and publishes it with GitHub Actions on every commit:
+# https://github.com/5aether/alyss-utilities/releases/latest
+FROM quay.io/fedora/fedora-bootc:45 AS utilities-download
+ARG UTILITIES_URL=https://github.com/5aether/alyss-utilities/releases/latest/download/alyss-utilities-x86_64
+RUN dnf5 install -y --setopt=install_weak_deps=False curl-minimal && \
+    curl -fsSL --retry 3 -o /alyss-utilities "${UTILITIES_URL}" && \
+    chmod 0755 /alyss-utilities
+
 # Universal Blue images with the signed OGC kernel and NVIDIA open driver.
 # They are only published for x86_64.
 FROM --platform=linux/amd64 ghcr.io/ublue-os/akmods-nvidia-open:ogc-45 AS akmods-ogc-nvidia
@@ -150,6 +159,8 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
 
 # The Alyss Updater GUI binary, downloaded from the alyss-updater release.
 COPY --from=updater-download /alyss-updater /usr/bin/alyss-updater
+# The Alyss Utilities GUI binary, downloaded from the alyss-utilities release.
+COPY --from=utilities-download /alyss-utilities /usr/bin/alyss-utilities
 
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=cache,dst=/var/cache \

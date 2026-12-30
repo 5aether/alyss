@@ -94,6 +94,17 @@ if [[ ! -f /usr/share/applications/alyss-updater.desktop ]]; then
     exit 1
 fi
 
+# The Alyss Utilities GUI binary is published by the alyss-utilities repository
+# and installed by the Containerfile.
+if [[ ! -x /usr/bin/alyss-utilities ]]; then
+    echo "ERROR: /usr/bin/alyss-utilities is missing or not executable" >&2
+    exit 1
+fi
+if [[ ! -f /usr/share/applications/alyss-utilities.desktop ]]; then
+    echo "ERROR: missing Alyss Utilities desktop file" >&2
+    exit 1
+fi
+
 # The automatic update check runs for every user and notifies the user when
 # a new Alyss release exists. The settings in Alyss Updater enable or disable
 # this user timer.
