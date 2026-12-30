@@ -79,8 +79,8 @@ systemctl enable flatpak-preinstall.service
 systemctl disable flatpak-add-fedora-repos.service
 systemctl mask flatpak-add-fedora-repos.service
 
-# The Alyss Updater GUI is compiled from internal/alyss-updater and installed
-# by the Containerfile. Only the binary ships in the final image.
+# The Alyss Updater GUI binary is published by the alyss-updater repository
+# and installed by the Containerfile. Only the binary ships in the final image.
 if [[ ! -x /usr/bin/alyss-updater ]]; then
     echo "ERROR: /usr/bin/alyss-updater is missing or not executable" >&2
     exit 1
