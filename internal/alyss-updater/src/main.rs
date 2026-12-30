@@ -1,5 +1,6 @@
 mod app;
 mod assets;
+mod progress;
 mod releases;
 mod runner;
 mod settings;

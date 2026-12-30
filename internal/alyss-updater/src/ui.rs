@@ -22,6 +22,7 @@ pub(crate) fn button(
 ) -> Stateful<Div> {
     let base = div()
         .id(id)
+        .debug_selector(move || id.to_string())
         .px(px(22.0))
         .py(px(10.0))
         .rounded_xl()

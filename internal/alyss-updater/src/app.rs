@@ -1,16 +1,18 @@
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
-use std::process::Command;
+use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{
-    Context, Div, FontWeight, IntoElement, Render, ScrollHandle, Stateful, Window, div, img, px, rgb, rgba,
+    Context, Div, FontWeight, IntoElement, Render, ScrollHandle, Stateful, Window, div, img,
+    linear_color_stop, linear_gradient, px, relative, rgb, rgba,
 };
 
 use crate::assets::{AppImage, rendered_image};
+use crate::progress::{TaskProgress, format_bytes, format_eta, format_speed};
 use crate::releases::{ReleasesState, fetch_releases};
 use crate::runner::{
     ImageCheck, RunControl, RunEvent, check_image_update, kill_group, run_update,
@@ -26,7 +28,7 @@ pub(crate) enum Screen {
     ImageStaged,
     ImageLatest,
     Select,
-    Terminal,
+    Progress,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -35,6 +37,40 @@ pub(crate) enum RunStatus {
     Running,
     Finished,
     Cancelled,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum SourceRunState {
+    Pending,
+    Running,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Clone)]
+pub(crate) struct JobSource {
+    pub(crate) key: SourceKey,
+    pub(crate) name: String,
+    pub(crate) desc: String,
+    pub(crate) state: SourceRunState,
+    pub(crate) progress: TaskProgress,
+    pub(crate) changed: bool,
+    pub(crate) error: Option<String>,
+}
+
+impl JobSource {
+    fn pending(key: SourceKey, name: String, desc: String) -> Self {
+        Self {
+            key,
+            name,
+            desc,
+            state: SourceRunState::Pending,
+            progress: TaskProgress::default(),
+            changed: false,
+            error: None,
+        }
+    }
 }
 
 pub(crate) struct AppView {
@@ -48,7 +84,12 @@ pub(crate) struct AppView {
     containers: Vec<Container>,
     select_scroll: ScrollHandle,
     status: RunStatus,
-    output: Vec<String>,
+    logs: Vec<String>,
+    job_title: String,
+    pub(crate) job_sources: Vec<JobSource>,
+    show_details: bool,
+    job_started: Instant,
+    job_scroll: ScrollHandle,
     last_result: Option<String>,
     reboot_needed: bool,
     reboot_prompt: bool,
@@ -60,7 +101,8 @@ pub(crate) struct AppView {
     settings_orig_auto_check: bool,
     settings_orig_stable: bool,
     settings_loaded: bool,
-    settings_dirty: bool,
+    /// Channel before a switch job started, restored if the switch is cancelled or fails.
+    switch_previous_stable: Option<bool>,
     releases: ReleasesState,
     releases_scroll: ScrollHandle,
     scroll: ScrollHandle,
@@ -79,7 +121,12 @@ impl AppView {
             containers: Vec::new(),
             select_scroll: ScrollHandle::new(),
             status: RunStatus::Idle,
-            output: Vec::new(),
+            logs: Vec::new(),
+            job_title: String::new(),
+            job_sources: Vec::new(),
+            show_details: false,
+            job_started: Instant::now(),
+            job_scroll: ScrollHandle::new(),
             last_result: None,
             reboot_needed: false,
             reboot_prompt: false,
@@ -91,7 +138,7 @@ impl AppView {
             settings_orig_auto_check: true,
             settings_orig_stable: true,
             settings_loaded: false,
-            settings_dirty: false,
+            switch_previous_stable: None,
             releases: ReleasesState::Loading,
             releases_scroll: ScrollHandle::new(),
             scroll: ScrollHandle::new(),
@@ -275,7 +322,6 @@ impl AppView {
             self.settings_orig_stable = settings.stable;
             self.settings_loaded = true;
         }
-        self.settings_dirty = false;
         self.screen = Screen::Settings;
         cx.notify();
     }
@@ -299,14 +345,18 @@ impl AppView {
 
     fn toggle_auto_updates(&mut self, cx: &mut Context<Self>) {
         self.settings_auto_updates = !self.settings_auto_updates;
-        self.settings_dirty = true;
         cx.notify();
     }
 
     fn toggle_auto_check(&mut self, cx: &mut Context<Self>) {
         self.settings_auto_check = !self.settings_auto_check;
-        self.settings_dirty = true;
         cx.notify();
+    }
+
+    fn settings_changed(&self) -> bool {
+        self.settings_auto_updates != self.settings_orig_auto_updates
+            || self.settings_auto_check != self.settings_orig_auto_check
+            || self.settings_stable != self.settings_orig_stable
     }
 
     fn update_also(&mut self, cx: &mut Context<Self>) {
@@ -332,15 +382,49 @@ impl AppView {
             return;
         }
 
+        let job_sources: Vec<JobSource> = self
+            .sources
+            .iter()
+            .filter(|source| chosen.contains(&source.key) && self.source_selectable(source))
+            .map(|source| {
+                JobSource::pending(source.key, source.name.clone(), source.desc.clone())
+            })
+            .collect();
         let sources = self.sources.clone();
-        self.run_in_terminal(cx, move |ctrl, tx| {
-            run_update(chosen, sources, ctrl, tx);
-        });
+        self.run_job(
+            cx,
+            "Updating your system".to_string(),
+            job_sources,
+            move |ctrl, tx| {
+                run_update(chosen, sources, ctrl, tx);
+            },
+        );
     }
 
-    /// Open the terminal window inside the updater and run a job in it.
-    fn run_in_terminal<F>(&mut self, cx: &mut Context<Self>, worker: F)
-    where
+    fn apply_log(&mut self, text: String, replace: bool) {
+        if replace {
+            if let Some(last) = self.logs.last_mut() {
+                *last = text;
+            } else if !text.is_empty() {
+                self.logs.push(text);
+            }
+        } else if !text.trim().is_empty() {
+            self.logs.push(text);
+            if self.logs.len() > 1500 {
+                let extra = self.logs.len() - 1500;
+                self.logs.drain(..extra);
+            }
+        }
+    }
+
+    /// Open the progress popup and run a job in it.
+    fn run_job<F>(
+        &mut self,
+        cx: &mut Context<Self>,
+        title: String,
+        job_sources: Vec<JobSource>,
+        worker: F,
+    ) where
         F: FnOnce(Arc<RunControl>, mpsc::Sender<RunEvent>) + Send + 'static,
     {
         if !matches!(self.status, RunStatus::Idle) {
@@ -351,12 +435,17 @@ impl AppView {
         *ctrl.pgid.lock().unwrap() = None;
 
         self.status = RunStatus::Running;
-        self.output.clear();
+        self.logs.clear();
+        self.job_title = title;
+        self.job_sources = job_sources;
         self.last_result = None;
         self.reboot_needed = false;
         self.reboot_prompt = false;
-        self.screen = Screen::Terminal;
+        self.switch_previous_stable = None;
+        self.screen = Screen::Progress;
         self.scroll = ScrollHandle::new();
+        self.job_scroll = ScrollHandle::new();
+        self.job_started = Instant::now();
         cx.notify();
 
         let (tx, rx) = mpsc::channel();
@@ -367,21 +456,72 @@ impl AppView {
             while !done {
                 loop {
                     match rx.try_recv() {
-                        Ok(RunEvent::Line(line)) => {
+                        Ok(RunEvent::Log { text, replace }) => {
                             let _ = this.update(cx, |view, cx| {
-                                view.output.push(line);
+                                view.apply_log(text, replace);
                                 view.scroll.scroll_to_bottom();
                                 cx.notify();
                             });
                         }
-                        Ok(RunEvent::Progress(line)) => {
+                        Ok(RunEvent::SourceStarted { key, name, desc }) => {
                             let _ = this.update(cx, |view, cx| {
-                                if let Some(last) = view.output.last_mut() {
-                                    *last = line;
+                                if let Some(source) =
+                                    view.job_sources.iter_mut().find(|source| source.key == key)
+                                {
+                                    source.name = name;
+                                    source.desc = desc;
+                                    source.state = SourceRunState::Running;
+                                    source.error = None;
+                                    source.changed = false;
                                 } else {
-                                    view.output.push(line);
+                                    view.job_sources.push(JobSource {
+                                        key,
+                                        name,
+                                        desc,
+                                        state: SourceRunState::Running,
+                                        progress: TaskProgress::default(),
+                                        changed: false,
+                                        error: None,
+                                    });
                                 }
-                                view.scroll.scroll_to_bottom();
+                                cx.notify();
+                            });
+                        }
+                        Ok(RunEvent::SourceProgress { key, progress }) => {
+                            let _ = this.update(cx, |view, cx| {
+                                if let Some(source) =
+                                    view.job_sources.iter_mut().find(|source| source.key == key)
+                                {
+                                    source.progress = progress;
+                                }
+                                cx.notify();
+                            });
+                        }
+                        Ok(RunEvent::SourceFinished {
+                            key,
+                            changed,
+                            error,
+                        }) => {
+                            let _ = this.update(cx, |view, cx| {
+                                if let Some(source) =
+                                    view.job_sources.iter_mut().find(|source| source.key == key)
+                                {
+                                    source.changed = changed;
+                                    source.state = if error.is_some() {
+                                        SourceRunState::Failed
+                                    } else {
+                                        SourceRunState::Done
+                                    };
+                                    source.error = error;
+                                    source.progress.indeterminate = false;
+                                    if source.state == SourceRunState::Done {
+                                        source.progress.percent = Some(100.0);
+                                        if source.progress.steps_total > 0 {
+                                            source.progress.steps_done =
+                                                source.progress.steps_total;
+                                        }
+                                    }
+                                }
                                 cx.notify();
                             });
                         }
@@ -391,7 +531,7 @@ impl AppView {
                             image_updated,
                         }) => {
                             let _ = this.update(cx, |view, cx| {
-                                view.handle_done(cancelled, failed, image_updated);
+                                view.handle_done(cancelled, failed, image_updated, cx);
                                 view.scroll.scroll_to_bottom();
                                 cx.notify();
                             });
@@ -401,8 +541,7 @@ impl AppView {
                         Err(TryRecvError::Empty) => break,
                         Err(TryRecvError::Disconnected) => {
                             let _ = this.update(cx, |view, cx| {
-                                view.handle_done(true, Vec::new(), false);
-                                view.scroll.scroll_to_bottom();
+                                view.handle_done(true, Vec::new(), false, cx);
                                 cx.notify();
                             });
                             done = true;
@@ -412,8 +551,30 @@ impl AppView {
                 }
                 if !done {
                     cx.background_executor()
-                        .timer(Duration::from_millis(50))
+                        .timer(Duration::from_millis(40))
                         .await;
+                }
+            }
+        })
+        .detach();
+
+        // Repaint timer so the progress animations move while the job runs.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(80))
+                    .await;
+                let still_running = this
+                    .update(cx, |view, cx| {
+                        let running = matches!(view.status, RunStatus::Running);
+                        if running {
+                            cx.notify();
+                        }
+                        running
+                    })
+                    .unwrap_or(false);
+                if !still_running {
+                    break;
                 }
             }
         })
@@ -423,7 +584,7 @@ impl AppView {
     /// Apply the settings. Toggles are applied silently. A version change
     /// opens the terminal window with the switch logs.
     fn apply_settings(&mut self, cx: &mut Context<Self>) {
-        if !matches!(self.status, RunStatus::Idle) {
+        if !matches!(self.status, RunStatus::Idle) || !self.settings_changed() {
             return;
         }
         let auto_updates = if self.settings_auto_updates != self.settings_orig_auto_updates {
@@ -441,6 +602,7 @@ impl AppView {
         } else {
             None
         };
+        let previous_stable = self.settings_orig_stable;
         let new_settings = crate::settings::Settings {
             auto_updates: self.settings_auto_updates,
             auto_check: self.settings_auto_check,
@@ -450,7 +612,6 @@ impl AppView {
         self.settings_orig_auto_updates = self.settings_auto_updates;
         self.settings_orig_auto_check = self.settings_auto_check;
         self.settings_orig_stable = self.settings_stable;
-        self.settings_dirty = false;
         if version.is_some() {
             // Show the releases of the newly selected channel.
             self.load_releases(cx);
@@ -462,24 +623,38 @@ impl AppView {
         }
 
         if let Some(stable) = version {
-            self.run_in_terminal(cx, move |ctrl, tx| {
-                if let Some(err) = save_error {
-                    let _ = tx.send(RunEvent::Line(format!(
-                        "  ✗ Could not save settings: {err}"
-                    )));
-                }
-                if let Some(enabled) = auto_updates {
-                    if let Err(err) = crate::settings::apply_auto_updates(enabled) {
-                        let _ = tx.send(RunEvent::Line(format!("  ✗ {err}")));
+            let target = if stable { "Stable" } else { "Unstable" };
+            self.run_job(
+                cx,
+                format!("Switching to Alyss {target}"),
+                Vec::new(),
+                move |ctrl, tx| {
+                    if let Some(err) = save_error {
+                        let _ = tx.send(RunEvent::Log {
+                            text: format!("✗ Could not save settings: {err}"),
+                            replace: false,
+                        });
                     }
-                }
-                if let Some(enabled) = auto_check {
-                    if let Err(err) = crate::settings::apply_auto_check(enabled) {
-                        let _ = tx.send(RunEvent::Line(format!("  ✗ {err}")));
+                    if let Some(enabled) = auto_updates {
+                        if let Err(err) = crate::settings::apply_auto_updates(enabled) {
+                            let _ = tx.send(RunEvent::Log {
+                                text: format!("✗ {err}"),
+                                replace: false,
+                            });
+                        }
                     }
-                }
-                crate::runner::run_switch(stable, ctrl, tx);
-            });
+                    if let Some(enabled) = auto_check {
+                        if let Err(err) = crate::settings::apply_auto_check(enabled) {
+                            let _ = tx.send(RunEvent::Log {
+                                text: format!("✗ {err}"),
+                                replace: false,
+                            });
+                        }
+                    }
+                    crate::runner::run_switch(stable, ctrl, tx);
+                },
+            );
+            self.switch_previous_stable = Some(previous_stable);
         } else {
             let (tx, rx) = mpsc::channel();
             thread::spawn(move || {
@@ -529,19 +704,67 @@ impl AppView {
         }
     }
 
-    fn handle_done(&mut self, cancelled: bool, failed: Vec<String>, image_updated: bool) {
+    fn handle_done(
+        &mut self,
+        cancelled: bool,
+        failed: Vec<String>,
+        image_updated: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let is_switch = self.job_title.starts_with("Switching");
         if cancelled {
             self.status = RunStatus::Cancelled;
-            self.last_result = Some("Update canceled.".into());
+            self.last_result = Some(if is_switch {
+                "Switch canceled.".into()
+            } else {
+                "Update canceled.".into()
+            });
             self.reboot_needed = false;
+            for source in self.job_sources.iter_mut() {
+                if source.state == SourceRunState::Running {
+                    source.state = SourceRunState::Cancelled;
+                }
+            }
+            if is_switch {
+                self.restore_previous_channel(cx);
+            }
         } else if failed.is_empty() {
             self.status = RunStatus::Finished;
-            self.last_result = Some("All selected sources are up to date.".into());
+            self.switch_previous_stable = None;
+            let any_changed = self.job_sources.iter().any(|source| source.changed);
+            self.last_result = Some(if is_switch {
+                "System switched. Reboot to use the new version.".into()
+            } else if any_changed {
+                "Update finished.".into()
+            } else {
+                "All selected sources are up to date.".into()
+            });
             self.reboot_needed = image_updated;
         } else {
             self.status = RunStatus::Finished;
             self.last_result = Some(format!("Finished with errors: {}", failed.join(", ")));
             self.reboot_needed = image_updated;
+            if is_switch {
+                self.restore_previous_channel(cx);
+            }
+        }
+    }
+
+    /// Put the update channel back when a switch was cancelled or failed.
+    fn restore_previous_channel(&mut self, cx: &mut Context<Self>) {
+        let Some(previous) = self.switch_previous_stable.take() else {
+            return;
+        };
+        if self.settings_stable != previous || self.settings_orig_stable != previous {
+            self.settings_stable = previous;
+            self.settings_orig_stable = previous;
+            let settings = crate::settings::Settings {
+                auto_updates: self.settings_auto_updates,
+                auto_check: self.settings_auto_check,
+                stable: previous,
+            };
+            let _ = crate::settings::save_settings(&settings);
+            self.load_releases(cx);
         }
     }
 
@@ -1237,109 +1460,606 @@ impl AppView {
             )
     }
 
-    fn render_terminal(&mut self, cx: &mut Context<Self>) -> Div {
+    fn render_progress(&mut self, scale: f32, cx: &mut Context<Self>) -> Div {
+        let theme = t();
         let status = self.status;
         let running = matches!(status, RunStatus::Running);
-        let last_result = self.last_result.clone();
+        let elapsed = self.job_started.elapsed().as_secs_f32();
 
-        let (title, title_color) = match status {
-            RunStatus::Running => ("Updating…", t().accent),
-            RunStatus::Cancelled => ("Update canceled", t().yellow),
-            RunStatus::Finished => {
-                if last_result
-                    .as_deref()
-                    .map(|r| r.starts_with("Finished with errors"))
-                    .unwrap_or(false)
-                {
-                    ("Update finished with errors", t().red)
+        let active_index = self
+            .job_sources
+            .iter()
+            .position(|source| source.state == SourceRunState::Running);
+        let failed_names: Vec<String> = self
+            .job_sources
+            .iter()
+            .filter(|source| source.state == SourceRunState::Failed)
+            .map(|source| source.name.clone())
+            .collect();
+        let has_failed = !failed_names.is_empty();
+        let any_changed = self.job_sources.iter().any(|source| source.changed);
+        let switch_job = self.job_title.starts_with("Switching");
+
+        let (title, title_color, subtitle) = match status {
+            RunStatus::Idle | RunStatus::Running => (
+                self.job_title.clone(),
+                theme.accent,
+                active_index
+                    .and_then(|index| self.job_sources.get(index))
+                    .map(|source| source.desc.clone())
+                    .unwrap_or_else(|| "Preparing the update…".to_string()),
+            ),
+            RunStatus::Cancelled => (
+                if switch_job {
+                    "Switch canceled".to_string()
                 } else {
-                    ("Update finished", t().green)
+                    "Update canceled".to_string()
+                },
+                theme.yellow,
+                if switch_job {
+                    "No changes were made. The update channel is unchanged.".to_string()
+                } else {
+                    "The update stopped before it finished.".to_string()
+                },
+            ),
+            RunStatus::Finished => {
+                if has_failed {
+                    (
+                        if switch_job {
+                            "Switch finished with errors".to_string()
+                        } else {
+                            "Update finished with errors".to_string()
+                        },
+                        theme.red,
+                        failed_names.join(", "),
+                    )
+                } else if switch_job {
+                    (
+                        "Switch complete".to_string(),
+                        theme.green,
+                        "Reboot to boot into the new version.".to_string(),
+                    )
+                } else if any_changed {
+                    (
+                        "Update complete".to_string(),
+                        theme.green,
+                        "All selected sources are up to date.".to_string(),
+                    )
+                } else {
+                    (
+                        "Everything is up to date".to_string(),
+                        theme.green,
+                        "No updates were available for the selected sources.".to_string(),
+                    )
                 }
             }
-            RunStatus::Idle => ("Update finished", t().dim),
         };
 
-        let start_line = self.output.len().saturating_sub(2000);
-        let lines: Vec<String> = self.output[start_line..]
-            .iter()
-            .map(|line| {
-                if line.is_empty() {
-                    " ".to_string()
-                } else {
-                    line.clone()
-                }
-            })
-            .collect();
+        let job_scroll = self.job_scroll.clone();
+        let mut body = div()
+            .id("progress-body")
+            .flex()
+            .flex_col()
+            .gap_3()
+            .px(px(24.0))
+            .pb(px(6.0))
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&job_scroll);
 
-        let scroll = self.scroll.clone();
+        if running {
+            if let Some(index) = active_index {
+                let source = self.job_sources[index].clone();
+                let progress = source.progress.clone();
+                let layers_label = match source.key {
+                    SourceKey::Image => "Layers",
+                    SourceKey::Flatpak => "Apps",
+                    _ => "Steps",
+                };
+                let bar_fraction = match progress.fraction() {
+                    Some(fraction) => fraction.clamp(0.0, 1.0),
+                    None => 0.24 + 0.22 * (elapsed * 2.4).sin().abs(),
+                };
+
+                let mut hero = div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .p_4()
+                    .rounded_2xl()
+                    .border_1()
+                    .border_color(rgba(theme.border_strong))
+                    .bg(rgba(theme.panel))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgba(theme.dim))
+                                            .child(source.name.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_lg()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(rgba(theme.text))
+                                            .child(if progress.title.is_empty() {
+                                                source.desc.clone()
+                                            } else {
+                                                progress.title.clone()
+                                            }),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_2xl()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgba(theme.accent))
+                                    .child(match progress.percent {
+                                        Some(percent) => format!("{percent:.0}%"),
+                                        None => "…".to_string(),
+                                    }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(10.0))
+                            .rounded_full()
+                            .bg(rgba(theme.check_off))
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .h_full()
+                                    .rounded_full()
+                                    .w(relative(bar_fraction.clamp(0.02, 1.0)))
+                                    .bg(linear_gradient(
+                                        90.0,
+                                        linear_color_stop(rgba(theme.accent_top), 0.0),
+                                        linear_color_stop(rgba(theme.accent_bottom), 1.0),
+                                    )),
+                            ),
+                    );
+
+                let mut stats: Vec<(String, String)> = Vec::new();
+                if progress.steps_total > 0 {
+                    stats.push((
+                        format!(
+                            "{} / {}",
+                            progress.steps_done.min(progress.steps_total),
+                            progress.steps_total
+                        ),
+                        layers_label.to_string(),
+                    ));
+                    stats.push((
+                        format!("{}", progress.steps_remaining()),
+                        if layers_label == "Layers" {
+                            "Layers left".to_string()
+                        } else {
+                            "Remaining".to_string()
+                        },
+                    ));
+                }
+                if progress.bytes_total > 0 {
+                    stats.push((
+                        format!(
+                            "{} / {}",
+                            format_bytes(progress.bytes_done),
+                            format_bytes(progress.bytes_total)
+                        ),
+                        "Downloaded".to_string(),
+                    ));
+                }
+                if let Some(speed) = progress.speed_bps {
+                    stats.push((format_speed(speed), "Speed".to_string()));
+                }
+                if let Some(eta) = progress.eta_secs {
+                    stats.push((format_eta(eta), "Time left".to_string()));
+                }
+                if progress.bytes_cached > 0 {
+                    stats.push((
+                        format_bytes(progress.bytes_cached),
+                        "From cache".to_string(),
+                    ));
+                }
+                if !stats.is_empty() {
+                    let mut stats_row = div().flex().flex_row().flex_wrap().gap_2();
+                    for (value, label) in stats {
+                        stats_row = stats_row.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .px(px(10.0))
+                                .py(px(6.0))
+                                .rounded_xl()
+                                .bg(rgba(theme.check_off))
+                                .min_w(px(92.0))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(rgba(theme.text))
+                                        .child(value),
+                                )
+                                .child(div().text_xs().text_color(rgba(theme.dim)).child(label)),
+                        );
+                    }
+                    hero = hero.child(stats_row);
+                }
+
+                if !progress.layers.is_empty() {
+                    let mut layers_box = div().flex().flex_col().gap_2();
+                    let heading = if source.key == SourceKey::Image {
+                        "Active layers"
+                    } else {
+                        "In progress"
+                    };
+                    layers_box = layers_box.child(
+                        div()
+                            .text_xs()
+                            .text_color(rgba(theme.dim_faint))
+                            .child(format!("{heading} · {}", progress.layers.len())),
+                    );
+                    for layer in progress.layers.iter().take(4) {
+                        let layer_fraction = layer.fraction().clamp(0.0, 1.0);
+                        let detail = if layer.total > 1 {
+                            format!(
+                                "{} / {}",
+                                format_bytes(layer.done),
+                                format_bytes(layer.total)
+                            )
+                        } else if layer.completed {
+                            "Done".to_string()
+                        } else {
+                            "Working…".to_string()
+                        };
+                        layers_box = layers_box.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgba(theme.text))
+                                                .child(layer.label.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgba(theme.dim))
+                                                .child(detail),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .h(px(4.0))
+                                        .rounded_full()
+                                        .bg(rgba(theme.check_off))
+                                        .overflow_hidden()
+                                        .child(
+                                            div()
+                                                .h_full()
+                                                .rounded_full()
+                                                .w(relative(layer_fraction.clamp(0.02, 1.0)))
+                                                .bg(rgba(theme.accent)),
+                                        ),
+                                ),
+                        );
+                    }
+                    hero = hero.child(layers_box);
+                }
+                body = body.child(hero);
+            }
+        }
+
+        if self.job_sources.len() > 1 || !running {
+            let mut list = div().flex().flex_col().gap_2();
+            for index in 0..self.job_sources.len() {
+                let source = self.job_sources[index].clone();
+                let (icon, icon_color, right_text, right_color) = match source.state {
+                    SourceRunState::Pending => {
+                        ("○", theme.dim_faint, "Waiting".to_string(), theme.dim)
+                    }
+                    SourceRunState::Running => (
+                        "●",
+                        theme.accent,
+                        source
+                            .progress
+                            .percent
+                            .map(|percent| format!("{percent:.0}%"))
+                            .unwrap_or_else(|| "Working…".to_string()),
+                        theme.accent,
+                    ),
+                    SourceRunState::Done => {
+                        if source.changed {
+                            ("✓", theme.green, "Updated".to_string(), theme.green)
+                        } else {
+                            ("✓", theme.green, "Up to date".to_string(), theme.dim)
+                        }
+                    }
+                    SourceRunState::Failed => ("✗", theme.red, "Failed".to_string(), theme.red),
+                    SourceRunState::Cancelled => {
+                        ("■", theme.yellow, "Stopped".to_string(), theme.yellow)
+                    }
+                };
+                let failed = source.state == SourceRunState::Failed;
+                let detail = if failed {
+                    source
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| "The update failed.".to_string())
+                } else {
+                    source.desc.clone()
+                };
+                list = list.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_3()
+                        .p_3()
+                        .rounded_xl()
+                        .border_1()
+                        .border_color(rgba(if source.state == SourceRunState::Running {
+                            theme.border_strong
+                        } else {
+                            theme.border
+                        }))
+                        .bg(rgba(if source.state == SourceRunState::Running {
+                            theme.panel_hover
+                        } else {
+                            theme.panel
+                        }))
+                        .child(div().text_sm().text_color(rgba(icon_color)).child(icon))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(rgba(if source.state == SourceRunState::Pending {
+                                            theme.dim
+                                        } else {
+                                            theme.text
+                                        }))
+                                        .child(source.name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgba(if failed { theme.red } else { theme.dim }))
+                                        .child(detail),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(rgba(right_color))
+                                .child(right_text),
+                        ),
+                );
+            }
+            body = body.child(list);
+        }
+
+        if self.show_details {
+            let scroll = self.scroll.clone();
+            let start = self.logs.len().saturating_sub(200);
+            let lines: Vec<String> = self.logs[start..]
+                .iter()
+                .map(|line| {
+                    if line.is_empty() {
+                        " ".to_string()
+                    } else {
+                        line.clone()
+                    }
+                })
+                .collect();
+            body = body.child(
+                div()
+                    .id("progress-log")
+                    .debug_selector(|| "progress-log".to_string())
+                    .w_full()
+                    .h(px(150.0))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .overflow_y_scroll()
+                    .track_scroll(&scroll)
+                    .bg(rgba(theme.panel))
+                    .border_1()
+                    .border_color(rgba(theme.border))
+                    .rounded_xl()
+                    .p_3()
+                    .text_xs()
+                    .text_color(rgba(theme.dim))
+                    .children(lines.into_iter().map(|line| div().child(line))),
+            );
+        }
+
+        let mut footer = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .px(px(24.0))
+            .pt(px(10.0))
+            .pb(px(20.0));
+        footer = footer.child(
+            div()
+                .id("progress-details-toggle")
+                .debug_selector(|| "progress-details-toggle".to_string())
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .px(px(8.0))
+                .py(px(6.0))
+                .rounded_lg()
+                .cursor_pointer()
+                .hover(|style| style.bg(rgba(theme.panel_hover)))
+                .on_click(cx.listener(|this, _ev, _window, cx| {
+                    this.show_details = !this.show_details;
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgba(theme.dim))
+                        .child(if self.show_details {
+                            "▾ Hide details"
+                        } else {
+                            "▸ Show details"
+                        }),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgba(theme.dim_faint))
+                        .child(format!("{} log lines", self.logs.len())),
+                ),
+        );
+        let mut actions = div().flex().flex_row().items_center().gap_3();
+        if running {
+            actions = actions.child(button(
+                "progress-cancel",
+                "Cancel update",
+                ButtonKind::Danger,
+                true,
+                cx.listener(|this, _ev, _window, cx| this.cancel_update(cx)),
+            ));
+        } else if self.reboot_needed && matches!(status, RunStatus::Finished) {
+            actions = actions
+                .child(button(
+                    "progress-later",
+                    "Later",
+                    ButtonKind::Secondary,
+                    true,
+                    cx.listener(|this, _ev, _window, cx| this.finish_update(cx)),
+                ))
+                .child(button(
+                    "progress-reboot",
+                    "Reboot now",
+                    ButtonKind::Primary,
+                    true,
+                    cx.listener(|this, _ev, _window, cx| this.reboot_now(cx)),
+                ));
+        } else {
+            actions = actions.child(button(
+                "progress-close",
+                "Close",
+                ButtonKind::Primary,
+                true,
+                cx.listener(|this, _ev, _window, cx| this.finish_update(cx)),
+            ));
+        }
+        footer = footer.child(actions);
+
+        let status_label = match status {
+            RunStatus::Idle | RunStatus::Running => "RUNNING",
+            RunStatus::Cancelled => "CANCELED",
+            RunStatus::Finished => {
+                if has_failed {
+                    "ERRORS"
+                } else {
+                    "COMPLETE"
+                }
+            }
+        };
 
         div()
             .w(px(700.0))
-            .h(px(460.0))
+            .h(px(560.0))
             .max_w_full()
             .max_h_full()
             .flex()
             .flex_col()
-            .gap_4()
-            .p_5()
-            .text_color(rgba(t().text))
+            .text_color(rgba(theme.text))
             .child(
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap_2()
-                    .child(div().size(px(10.0)).rounded_full().bg(rgba(title_color)))
+                    .gap_3()
+                    .px(px(24.0))
+                    .pt(px(20.0))
+                    .pb(px(14.0))
+                    .child(img(rendered_image(AppImage::Icon, 44.0, scale)).size(px(44.0)))
                     .child(
                         div()
-                            .text_lg()
-                            .font_weight(FontWeight::BOLD)
-                            .child(title),
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_xl()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgba(theme.text))
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(rgba(theme.dim))
+                                    .child(subtitle),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .px(px(10.0))
+                            .py(px(5.0))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(rgba(theme.border))
+                            .bg(rgba(theme.check_off))
+                            .child(div().size(px(8.0)).rounded_full().bg(rgba(title_color)))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgba(title_color))
+                                    .child(status_label),
+                            ),
                     ),
             )
-            .child(
-                div()
-                    .id("terminal-output")
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&scroll)
-                    .bg(rgba(t().term_bg))
-                    .border_1()
-                    .border_color(rgba(t().border))
-                    .rounded_xl()
-                    .p_3()
-                    .font_family("monospace")
-                    .text_sm()
-                    .text_color(rgba(t().term_text))
-                    .children(lines.into_iter().map(|line| div().child(line))),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_end()
-                    .gap_3()
-                    .child(button(
-                        "terminal-cancel",
-                        "Cancel Update",
-                        ButtonKind::Danger,
-                        running,
-                        cx.listener(|this, _ev, _window, cx| this.cancel_update(cx)),
-                    ))
-                    .child(button(
-                        "terminal-finish",
-                        "Finish",
-                        ButtonKind::Primary,
-                        !running,
-                        cx.listener(|this, _ev, _window, cx| this.finish_update(cx)),
-                    )),
-            )
+            .child(body)
+            .child(footer)
     }
 }
 
@@ -1348,7 +2068,7 @@ impl AppView {
         let auto_updates = self.settings_auto_updates;
         let auto_check = self.settings_auto_check;
         let stable_selected = self.settings_stable;
-        let dirty = self.settings_dirty;
+        let dirty = self.settings_changed();
 
         let toggle = |id: &'static str, enabled: bool, on_click: Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static>| -> Stateful<Div> {
             let track = div()
@@ -1456,9 +2176,10 @@ impl AppView {
                                     if stable_selected { ButtonKind::Primary } else { ButtonKind::Secondary },
                                     true,
                                                                             cx.listener(|this, _ev, _window, cx| {
-                                        this.settings_stable = true;
-                                        this.settings_dirty = true;
-                                        cx.notify();
+                                        if !this.settings_stable {
+                                            this.settings_stable = true;
+                                            cx.notify();
+                                        }
                                     }),
                                 )
                                 .px(px(10.0))
@@ -1472,9 +2193,10 @@ impl AppView {
                                     if stable_selected { ButtonKind::Secondary } else { ButtonKind::Primary },
                                     true,
                                                                             cx.listener(|this, _ev, _window, cx| {
-                                        this.settings_stable = false;
-                                        this.settings_dirty = true;
-                                        cx.notify();
+                                        if this.settings_stable {
+                                            this.settings_stable = false;
+                                            cx.notify();
+                                        }
                                     }),
                                 )
                                 .px(px(10.0))
@@ -1539,7 +2261,7 @@ impl Render for AppView {
             Screen::ImageStaged => base.child(overlay(self.render_image_staged(scale, cx))),
             Screen::ImageLatest => base.child(overlay(self.render_image_latest(scale, cx))),
             Screen::Select => base.child(overlay(self.render_select(scale, cx))),
-            Screen::Terminal => base.child(overlay(self.render_terminal(cx))),
+            Screen::Progress => base.child(overlay(self.render_progress(scale, cx))),
         }
     }
 }
@@ -1549,13 +2271,14 @@ mod tests {
     use super::*;
     use gpui::{Bounds, Modifiers, WindowBounds, WindowOptions, point, size};
 
-    async fn open_terminal_window(
+    async fn open_progress_window(
         cx: &mut gpui::TestAppContext,
         status: RunStatus,
+        title: &'static str,
     ) -> (gpui::VisualTestContext, gpui::Entity<AppView>, f32, f32) {
         let window = cx
             .update(|cx| {
-                let bounds = Bounds::centered(None, size(px(760.0), px(560.0)), cx);
+                let bounds = Bounds::centered(None, size(px(760.0), px(736.0)), cx);
                 cx.open_window(
                     WindowOptions {
                         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -1564,9 +2287,33 @@ mod tests {
                     move |_w, cx| {
                         cx.new(move |_| {
                             let mut v = AppView::new();
-                            v.screen = Screen::Terminal;
+                            v.screen = Screen::Progress;
                             v.status = status;
-                            v.output = vec!["$ brew upgrade".into(), "Already up-to-date.".into()];
+                            v.job_title = title.into();
+                            v.job_sources = vec![JobSource {
+                                key: SourceKey::Image,
+                                name: "System image".into(),
+                                desc: "Alyss OS, kernel, drivers".into(),
+                                state: match status {
+                                    RunStatus::Running => SourceRunState::Running,
+                                    RunStatus::Cancelled => SourceRunState::Cancelled,
+                                    _ => SourceRunState::Done,
+                                },
+                                progress: TaskProgress {
+                                    title: "Pulling image".into(),
+                                    percent: Some(42.0),
+                                    steps_done: 12,
+                                    steps_total: 34,
+                                    bytes_done: 512 * 1024 * 1024,
+                                    bytes_total: 1200 * 1024 * 1024,
+                                    speed_bps: Some(12.5 * 1024.0 * 1024.0),
+                                    eta_secs: Some(55),
+                                    ..Default::default()
+                                },
+                                changed: true,
+                                error: None,
+                            }];
+                            v.logs = vec!["▸ System image".into(), "$ bootc upgrade".into()];
                             v
                         })
                     },
@@ -1576,37 +2323,121 @@ mod tests {
             .unwrap();
         let mut vcx = gpui::VisualTestContext::from_window(window.into(), cx);
         let view = window.root(&mut vcx).unwrap();
+        vcx.run_until_parked();
         let bounds = vcx
             .update_window(window.into(), |_, window, _| window.bounds())
             .unwrap();
         (vcx, view, bounds.size.width.as_f32(), bounds.size.height.as_f32())
     }
 
-    #[gpui::test]
-    async fn cancel_button_click_works(cx: &mut gpui::TestAppContext) {
-        let (mut vcx, view, w, h) = open_terminal_window(cx, RunStatus::Running).await;
-        // Card is 700x460 centered; buttons sit at the bottom right with 20px padding.
-        let card_right = (w + 700.0) / 2.0;
-        let card_bottom = (h + 460.0) / 2.0;
-        let cancel_x = card_right - 20.0 - 85.0 - 12.0 - 70.0;
-        let y = card_bottom - 20.0 - 19.0;
-        vcx.simulate_click(gpui::point(px(cancel_x), px(y)), Modifiers::none());
-        let canceled = view.read_with(&vcx, |v, _| v.ctrl.cancel.load(Ordering::SeqCst));
-        assert!(canceled, "Cancel Update click did not set the cancel flag (window {w}x{h})");
+    fn click_selector(vcx: &mut gpui::VisualTestContext, selector: &'static str) {
+        let bounds = vcx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("missing element {selector}"));
+        let center = bounds.center();
+        vcx.simulate_click(point(center.x, center.y), Modifiers::none());
+        vcx.run_until_parked();
     }
 
     #[gpui::test]
-    async fn finish_button_click_works(cx: &mut gpui::TestAppContext) {
-        let (mut vcx, view, w, h) = open_terminal_window(cx, RunStatus::Finished).await;
-        let card_right = (w + 700.0) / 2.0;
-        let card_bottom = (h + 460.0) / 2.0;
-        let finish_x = card_right - 20.0 - 42.0;
-        let y = card_bottom - 20.0 - 19.0;
-        vcx.simulate_click(point(px(finish_x), px(y)), Modifiers::none());
+    async fn cancel_button_click_works(cx: &mut gpui::TestAppContext) {
+        let (mut vcx, view, _w, _h) =
+            open_progress_window(cx, RunStatus::Running, "Updating your system").await;
+        click_selector(&mut vcx, "progress-cancel");
+        let canceled = view.read_with(&vcx, |v, _| v.ctrl.cancel.load(Ordering::SeqCst));
+        assert!(canceled, "Cancel click did not set the cancel flag");
+    }
+
+    #[gpui::test]
+    async fn close_button_click_works(cx: &mut gpui::TestAppContext) {
+        let (mut vcx, view, _w, _h) =
+            open_progress_window(cx, RunStatus::Finished, "Updating your system").await;
+        click_selector(&mut vcx, "progress-close");
         let (screen, status) = view.read_with(&vcx, |v, _| (v.screen, v.status));
         assert!(
             matches!(screen, Screen::Main) && matches!(status, RunStatus::Idle),
-            "Finish click did not close the terminal (window {w}x{h}, screen {screen:?}, status {status:?})"
+            "Close click did not leave the progress popup (screen {screen:?}, status {status:?})"
         );
+    }
+
+    #[gpui::test]
+    async fn details_toggle_shows_logs(cx: &mut gpui::TestAppContext) {
+        let (mut vcx, view, _w, _h) =
+            open_progress_window(cx, RunStatus::Finished, "Updating your system").await;
+        click_selector(&mut vcx, "progress-details-toggle");
+        let visible = view.read_with(&vcx, |v, _| v.show_details);
+        assert!(visible, "Details toggle did not open the log panel");
+        assert!(
+            vcx.debug_bounds("progress-log").is_some(),
+            "Log panel is not rendered"
+        );
+    }
+
+    #[gpui::test]
+    async fn same_channel_keeps_apply_disabled(cx: &mut gpui::TestAppContext) {
+        let window = cx
+            .update(|cx| {
+                let bounds = Bounds::centered(None, size(px(760.0), px(736.0)), cx);
+                cx.open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(bounds)),
+                        ..Default::default()
+                    },
+                    move |_w, cx| {
+                        cx.new(move |_| {
+                            let mut v = AppView::new();
+                            v.screen = Screen::Settings;
+                            v.settings_loaded = true;
+                            v.settings_auto_updates = false;
+                            v.settings_auto_check = true;
+                            v.settings_stable = false;
+                            v.settings_orig_auto_updates = false;
+                            v.settings_orig_auto_check = true;
+                            v.settings_orig_stable = false;
+                            v
+                        })
+                    },
+                )
+            })
+            .await
+            .unwrap();
+        let mut vcx = gpui::VisualTestContext::from_window(window.into(), cx);
+        let view = window.root(&mut vcx).unwrap();
+        vcx.run_until_parked();
+        assert!(!view.read_with(&vcx, |v, _| v.settings_changed()));
+        click_selector(&mut vcx, "settings-unstable");
+        assert!(
+            !view.read_with(&vcx, |v, _| v.settings_changed()),
+            "Clicking the current channel must not enable Apply"
+        );
+        click_selector(&mut vcx, "settings-stable");
+        assert!(view.read_with(&vcx, |v, _| v.settings_changed()));
+        click_selector(&mut vcx, "settings-unstable");
+        assert!(!view.read_with(&vcx, |v, _| v.settings_changed()));
+    }
+
+    #[gpui::test]
+    async fn cancelled_switch_shows_no_reboot_button(cx: &mut gpui::TestAppContext) {
+        let (mut vcx, view, _w, _h) =
+            open_progress_window(cx, RunStatus::Cancelled, "Switching to Alyss Stable").await;
+        vcx.update(|_window, app| {
+            view.update(app, |v, cx| {
+                v.reboot_needed = true;
+                v.handle_done(true, Vec::new(), true, cx);
+            });
+        });
+        vcx.run_until_parked();
+        let (status, reboot_needed, result) = view.read_with(&vcx, |v, _| {
+            (v.status, v.reboot_needed, v.last_result.clone())
+        });
+        assert_eq!(status, RunStatus::Cancelled);
+        assert!(!reboot_needed);
+        assert_eq!(result.as_deref(), Some("Switch canceled."));
+        assert!(
+            vcx.debug_bounds("progress-reboot").is_none(),
+            "Reboot button must not show after cancel"
+        );
+        assert!(vcx.debug_bounds("progress-later").is_none());
+        assert!(vcx.debug_bounds("progress-close").is_some());
     }
 }
