@@ -2,12 +2,12 @@
 # Set up Homebrew from Universal Blue and enable its setup and update services.
 set -euo pipefail
 
-# Packages Homebrew needs to run and build formulae.
+# Homebrew runtime dependencies only. Building formulae from source is done
+# in a distrobox container, not on the host image.
 dnf5 install -y --setopt=install_weak_deps=False \
-    gcc gcc-c++ make patch pkgconf-pkg-config \
     git file procps-ng zstd
 
-for tool in curl git gcc g++ make patch pkg-config file ps zstd tar; do
+for tool in curl git file ps zstd tar; do
     if ! command -v "${tool}" >/dev/null; then
         echo "ERROR: Homebrew needs ${tool}, but it is not installed" >&2
         exit 1
