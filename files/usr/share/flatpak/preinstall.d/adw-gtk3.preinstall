@@ -1,0 +1,4 @@
+# adw-gtk3 GTK 3 theme for Flatpak apps.
+[Flatpak Preinstall org.gtk.Gtk3theme.adw-gtk3]
+Branch=3.22
+IsRuntime=true

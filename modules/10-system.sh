@@ -32,6 +32,7 @@ dnf5 install -y --setopt=install_weak_deps=False \
     fuse fuse-libs fuse3 fuse3-libs flatpak \
     python3 python3-gobject gdk-pixbuf2 libnotify usbutils libusb1 \
     just xdg-utils wl-clipboard fastfetch \
+    adw-gtk3-theme \
     xdg-user-dirs
 
 # The image must be able to mount local disks and SMB/NFS shares out of the
@@ -43,6 +44,7 @@ required_packages=(
     e2fsprogs btrfs-progs xfsprogs dosfstools exfatprogs f2fs-tools
     ntfs-3g ntfs-3g-system-compression cryptsetup lvm2 mdadm
     samba samba-client cifs-utils nfs-utils
+    adw-gtk3-theme
 )
 for package in "${required_packages[@]}"; do
     if ! rpm -q "${package}" >/dev/null 2>&1; then

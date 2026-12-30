@@ -28,6 +28,11 @@ fi
 # Copy configuration files and overrides from files/ into the image.
 cp -af /ctx/files/. /
 
+# Compile gsettings schemas after copying the Alyss GTK defaults.
+if [[ -f /usr/share/glib-2.0/schemas/99_alyss-gtk.gschema.override ]]; then
+    glib-compile-schemas /usr/share/glib-2.0/schemas
+fi
+
 # Media folders used by Mandara Login.
 install -d -m 0755 \
     /usr/share/mandara/login/videos \
@@ -39,6 +44,37 @@ HOME=/etc/skel \
 XDG_CONFIG_HOME=/etc/skel/.config \
 XDG_DATA_HOME=/etc/skel/.local/share \
     mandara setup --compositor niri --autostart
+
+# Keep Mandara's GTK integration on for new users, so its palette is written
+# into ~/.config/gtk-3.0 and ~/.config/gtk-4.0 (and picked up by Flatpaks).
+mandara_config="/etc/skel/.config/mandara/config.toml"
+if [[ -f "${mandara_config}" ]]; then
+    python3 - "${mandara_config}" <<'PY'
+import sys
+path = sys.argv[1]
+text = open(path).read()
+lines = text.splitlines(keepends=True)
+out = []
+in_integrations = False
+seen = False
+for line in lines:
+    stripped = line.strip()
+    if stripped.startswith('[') and stripped.endswith(']'):
+        in_integrations = (stripped == '[integrations]')
+        out.append(line)
+        continue
+    if in_integrations and stripped.startswith('gtk4'):
+        out.append('gtk4 = true\n')
+        seen = True
+    else:
+        out.append(line)
+if not seen:
+    if '[integrations]' not in text:
+        out.append('\n[integrations]\n')
+    out.append('gtk4 = true\n')
+open(path, 'w').write(''.join(out))
+PY
+fi
 
 # Create the default user folders (Desktop, Documents, Downloads, ...) and
 # /etc/skel/.config/user-dirs.dirs for new users. The xdg-user-dirs package is
@@ -65,7 +101,9 @@ systemctl enable handbrake.service
 for file in \
     /usr/share/flatpak/preinstall.d/bazaar.preinstall \
     /usr/share/flatpak/preinstall.d/flatseal.preinstall \
-    /usr/share/flatpak/preinstall.d/distroshelf.preinstall; do
+    /usr/share/flatpak/preinstall.d/distroshelf.preinstall \
+    /usr/share/flatpak/preinstall.d/adw-gtk3.preinstall \
+    /usr/share/flatpak/preinstall.d/adw-gtk3-dark.preinstall; do
     if [[ ! -f "${file}" ]]; then
         echo "ERROR: missing Flatpak preinstall file: ${file}" >&2
         exit 1
