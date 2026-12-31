@@ -22,12 +22,17 @@ required_files=(
     /usr/share/alyss/zsh/default-colors.zsh
     /usr/share/alyss/starship/starship.toml.in
     /usr/share/alyss/fastfetch/config.jsonc.in
+    /usr/share/alyss/bat/alyss.tmTheme.in
     /etc/fastfetch/config.jsonc
     /usr/libexec/alyss/shell-theme
     /usr/libexec/alyss/kitty-theme-include
     /usr/libexec/alyss/default-shell
     /usr/lib/systemd/system/alyss-default-shell.service
     /etc/xdg/kitty/kitty.conf
+    /usr/share/alyss/kitty/copy-clean.py
+    /usr/share/fonts/geist-mono/GeistMono-Regular.ttf
+    /usr/share/licenses/geist-font/OFL.txt
+    /etc/fonts/conf.d/99-alyss-fonts.conf
     /etc/zshenv
     /etc/zshrc
     /usr/share/alyss/zsh/zdotdir/.zshrc
@@ -96,6 +101,89 @@ if ! grep -q '^geninclude /usr/libexec/alyss/kitty-theme-include' /etc/xdg/kitty
     echo "ERROR: kitty does not include the Mandara theme helper" >&2
     exit 1
 fi
+if ! grep -q '^map ctrl+shift+c kitten /usr/share/alyss/kitty/copy-clean.py$' /etc/xdg/kitty/kitty.conf; then
+    echo "ERROR: kitty does not use the clean copy helper" >&2
+    exit 1
+fi
+if ! grep -q '^font_family[[:space:]]*Geist Mono$' /etc/xdg/kitty/kitty.conf; then
+    echo "ERROR: kitty does not use Geist Mono as terminal font" >&2
+    exit 1
+fi
+
+# Fonts: Inter for every GUI, Geist Mono for terminals, and Noto for symbols,
+# styled Unicode letters, emoji and CJK text. Fontconfig picks them from the
+# generic families, so every app sees them without a per-app setting.
+fc-cache -f >/dev/null 2>&1 || true
+font_families="$(fc-list : family | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | sort -u)"
+for family in \
+    'Inter' 'Geist Mono' 'Noto Sans' 'Noto Sans Math' 'Noto Sans Symbols' \
+    'Noto Sans Symbols 2' 'Noto Emoji' 'Noto Color Emoji' 'Noto Sans CJK SC'; do
+    if ! grep -Fqx "${family}" <<< "${font_families}"; then
+        echo "ERROR: missing font family: ${family}" >&2
+        exit 1
+    fi
+done
+for check in \
+    'sans-serif:Inter' 'system-ui:Inter' 'monospace:Geist Mono' \
+    'emoji:Noto Color Emoji'; do
+    pattern="${check%%:*}"
+    expected="${check#*:}"
+    matched="$(fc-match -f '%{family}' "${pattern}" 2>/dev/null || true)"
+    if [[ "${matched}" != *"${expected}"* ]]; then
+        echo "ERROR: fontconfig maps ${pattern} to '${matched}', expected ${expected}" >&2
+        exit 1
+    fi
+done
+for sample in '1D400:Noto Sans Math' '2460:Noto Sans Symbols' '1F600:Noto Color Emoji'; do
+    codepoint="${sample%%:*}"
+    expected="${sample#*:}"
+    if ! fc-list ":charset=${codepoint}" family | grep -Fq "${expected}"; then
+        echo "ERROR: missing ${expected} glyph coverage for U+${codepoint}" >&2
+        exit 1
+    fi
+done
+# bat draws line numbers, header and borders as text, so a plain kitty copy
+# includes them. The kitten removes only those decorations.
+python3 - <<'PY'
+import sys
+import types
+
+handler = types.ModuleType('kittens.tui.handler')
+handler.result_handler = lambda **kw: (lambda fn: fn)
+kitty = types.ModuleType('kitty')
+boss = types.ModuleType('kitty.boss')
+boss.Boss = object
+clipboard = types.ModuleType('kitty.clipboard')
+clipboard.set_clipboard_string = lambda value: None
+clipboard.set_primary_selection = lambda value: None
+kittens = types.ModuleType('kittens')
+tui = types.ModuleType('kittens.tui')
+sys.modules.update({
+    'kitty': kitty,
+    'kitty.boss': boss,
+    'kitty.clipboard': clipboard,
+    'kittens': kittens,
+    'kittens.tui': tui,
+    'kittens.tui.handler': handler,
+})
+ns = {'__name__': 'kitten'}
+with open('/usr/share/alyss/kitty/copy-clean.py') as stream:
+    exec(compile(stream.read(), 'copy-clean.py', 'exec'), ns)
+strip = ns['strip_bat_decorations']
+decorated = (
+    '─────┬─────────\n'
+    '     │ File: x\n'
+    '─────┼─────────\n'
+    '   1 │ line one\n'
+    '   2 + │ line two\n'
+    '     │ continued\n'
+    '─────┴─────────'
+)
+if strip(decorated) != 'line one\nline twocontinued':
+    raise SystemExit('ERROR: the copy helper keeps the bat decorations')
+if strip('line one\nline two\n') != 'line one\nline two\n':
+    raise SystemExit('ERROR: the copy helper changes plain text')
+PY
 for watch in \
     'PathChanged=%h/.config/gtk-4.0' \
     'PathChanged=%h/.config/gtk-3.0' \
@@ -165,7 +253,8 @@ HOME="${test_home}" /usr/libexec/alyss/shell-theme
 for file in \
     "${test_home}/.config/zsh/mandara.zsh" \
     "${test_home}/.config/starship.toml" \
-    "${test_home}/.config/fastfetch/config.jsonc"; do
+    "${test_home}/.config/fastfetch/config.jsonc" \
+    "${test_home}/.config/bat/themes/alyss.tmTheme"; do
     if [[ ! -s "${file}" ]]; then
         echo "ERROR: shell-theme did not write ${file}" >&2
         exit 1
@@ -173,9 +262,12 @@ for file in \
 done
 zsh -n "${test_home}/.config/zsh/mandara.zsh"
 python3 -m json.tool "${test_home}/.config/fastfetch/config.jsonc" >/dev/null
+python3 -c 'import sys, xml.etree.ElementTree as ET; ET.parse(sys.argv[1])' \
+    "${test_home}/.config/bat/themes/alyss.tmTheme"
 if grep -Eq '@[A-Z_]+@' \
     "${test_home}/.config/starship.toml" \
-    "${test_home}/.config/fastfetch/config.jsonc"; then
+    "${test_home}/.config/fastfetch/config.jsonc" \
+    "${test_home}/.config/bat/themes/alyss.tmTheme"; then
     echo "ERROR: shell-theme left a placeholder in a generated file" >&2
     exit 1
 fi
@@ -186,6 +278,12 @@ if grep -q 'fg:green' "${test_home}/.config/starship.toml"; then
     exit 1
 fi
 grep -q '38;2;' "${test_home}/.config/fastfetch/config.jsonc"
+if [[ "$(HOME="${test_home}" bat --list-themes 2>/dev/null)" != *alyss* ]]; then
+    echo "ERROR: bat does not load the Mandara theme" >&2
+    exit 1
+fi
+grep -q '<string>alyss</string>' "${test_home}/.config/bat/themes/alyss.tmTheme"
+grep -q '<key>gutterForeground</key>' "${test_home}/.config/bat/themes/alyss.tmTheme"
 
 # The shell must follow the colors Mandara writes, not only the fallback.
 mkdir -p \
@@ -218,6 +316,7 @@ grep -qx "typeset -g ALYSS_COLOR_ACCENT='#cfbdfe'" \
     "${test_home}/.config/zsh/mandara.zsh"
 grep -q '^accent = "#cfbdfe"' "${test_home}/.config/starship.toml"
 grep -q '38;2;207;189;254' "${test_home}/.config/fastfetch/config.jsonc"
+grep -q '<string>#cfbdfe</string>' "${test_home}/.config/bat/themes/alyss.tmTheme"
 
 # A new interactive shell must refresh the generated colors when a Mandara
 # theme file is newer than the generated files, and ignore an old ~/.zshrc
@@ -227,7 +326,6 @@ sed -i 's/#cfbdfe/#b4a0ff/' "${test_home}/.config/gtk-4.0/noctalia.css"
 printf 'HOME_ZSHRC_LOADED=1\n' > "${test_home}/.zshrc"
 if ! env -u ZDOTDIR HOME="${test_home}" zsh -i -c '
     [[ -z "${HOME_ZSHRC_LOADED:-}" ]] || exit 10
-    alias ll >/dev/null 2>&1 || exit 11
     [[ "${PROMPT}" == *starship* ]] || exit 12
     (( $+functions[prompt_starship_precmd] )) || exit 13
     (( $+functions[_zsh_autosuggest_start] )) || exit 14
@@ -236,8 +334,13 @@ if ! env -u ZDOTDIR HOME="${test_home}" zsh -i -c '
     [[ "$(alias ls)" == *eza* ]] || exit 17
     [[ "$(alias cat)" == *bat* ]] || exit 18
     [[ -n "${EZA_COLORS:-}" ]] || exit 19
-    [[ "${BAT_THEME:-}" == ansi ]] || exit 20
+    [[ "${BAT_THEME:-}" == alyss ]] || exit 20
     [[ -s "$HOME/.config/fastfetch/config.jsonc" ]] || exit 21
+    [[ "$(alias tree)" == *'eza --tree --level=1'* ]] || exit 22
+    [[ -s "$HOME/.config/bat/themes/alyss.tmTheme" ]] || exit 23
+    for removed in g gs gd gl ga gc gp gpl ip top free; do
+        alias "${removed}" >/dev/null 2>&1 && exit 24
+    done
 ' </dev/null >/dev/null 2>&1; then
     echo "ERROR: Zsh does not load the image configuration" >&2
     exit 1

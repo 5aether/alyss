@@ -27,8 +27,11 @@ dnf5 install -y --setopt=install_weak_deps=False \
     upower power-profiles-daemon i2c-tools \
     polkit \
     sound-theme-freedesktop \
-    google-noto-sans-fonts google-noto-color-emoji-fonts \
-    rsms-inter-fonts jetbrains-mono-fonts \
+    google-noto-sans-fonts google-noto-sans-math-fonts \
+    google-noto-sans-symbols-fonts google-noto-sans-symbols-2-fonts \
+    google-noto-sans-cjk-vf-fonts \
+    google-noto-color-emoji-fonts google-noto-emoji-fonts \
+    rsms-inter-fonts \
     fuse fuse-libs fuse3 fuse3-libs flatpak \
     python3 python3-gobject gdk-pixbuf2 libnotify usbutils libusb1 \
     just xdg-utils wl-clipboard fastfetch \
@@ -45,6 +48,10 @@ required_packages=(
     ntfs-3g ntfs-3g-system-compression cryptsetup lvm2 mdadm
     samba samba-client cifs-utils nfs-utils
     adw-gtk3-theme
+    rsms-inter-fonts google-noto-sans-fonts google-noto-sans-math-fonts
+    google-noto-sans-symbols-fonts google-noto-sans-symbols-2-fonts
+    google-noto-sans-cjk-vf-fonts google-noto-color-emoji-fonts
+    google-noto-emoji-fonts
 )
 for package in "${required_packages[@]}"; do
     if ! rpm -q "${package}" >/dev/null 2>&1; then

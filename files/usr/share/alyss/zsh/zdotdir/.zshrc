@@ -30,8 +30,10 @@ setopt AUTO_CD AUTO_PUSHD PUSHD_IGNORE_DUPS HIST_IGNORE_ALL_DUPS \
 gen_zsh="$HOME/.config/zsh/mandara.zsh"
 gen_starship="$HOME/.config/starship.toml"
 gen_fastfetch="$HOME/.config/fastfetch/config.jsonc"
+gen_bat="$HOME/.config/bat/themes/alyss.tmTheme"
 theme_stale=0
-if [[ ! -r "$gen_zsh" || ! -r "$gen_starship" || ! -r "$gen_fastfetch" ]]; then
+if [[ ! -r "$gen_zsh" || ! -r "$gen_starship" || ! -r "$gen_fastfetch" ||
+    ! -r "$gen_bat" ]]; then
     theme_stale=1
 else
     for theme_source in \
@@ -44,7 +46,8 @@ else
         if [[ -r "$theme_source" ]]; then
             if [[ "$theme_source" -nt "$gen_zsh" ||
                 "$theme_source" -nt "$gen_starship" ||
-                "$theme_source" -nt "$gen_fastfetch" ]]; then
+                "$theme_source" -nt "$gen_fastfetch" ||
+                "$theme_source" -nt "$gen_bat" ]]; then
                 theme_stale=1
                 break
             fi
@@ -54,7 +57,7 @@ fi
 if (( theme_stale )); then
     /usr/libexec/alyss/shell-theme >/dev/null 2>&1 || true
 fi
-unset gen_zsh gen_starship gen_fastfetch theme_stale theme_source
+unset gen_zsh gen_starship gen_fastfetch gen_bat theme_stale theme_source
 if [[ -r "$HOME/.config/zsh/mandara.zsh" ]]; then
     source "$HOME/.config/zsh/mandara.zsh"
 else
@@ -124,9 +127,12 @@ zstyle ':fzf-tab:*' use-fzf-default-opts yes
 zstyle ':fzf-tab:complete:cd:*' fzf-preview 'eza -1 --color=always --group-directories-first $realpath'
 
 # --- Tools ----------------------------------------------------------------
-# The bat "ansi" theme uses the terminal colors, which follow Mandara through
-# the kitty theme.
-export BAT_THEME='ansi'
+# alyss-shell-theme writes a bat theme from the Mandara palette, with colored
+# line numbers, header and borders. "ansi" is the fallback until it exists.
+export BAT_THEME='alyss'
+if [[ ! -r "$HOME/.config/bat/themes/alyss.tmTheme" ]]; then
+    BAT_THEME='ansi'
+fi
 
 # Match eza colors to the Mandara palette.
 _alyss_sgr() {
@@ -154,6 +160,23 @@ _alyss_eza_add or "$ALYSS_COLOR_RED"
 _alyss_eza_add hd "$ALYSS_COLOR_ACCENT" 1
 _alyss_eza_add lp "$ALYSS_COLOR_CYAN"
 _alyss_eza_add da "$ALYSS_COLOR_MUTED"
+_alyss_eza_add xx "$ALYSS_COLOR_MUTED"
+_alyss_eza_add uu "$ALYSS_COLOR_ACCENT" 1
+_alyss_eza_add un "$ALYSS_COLOR_FG"
+_alyss_eza_add gu "$ALYSS_COLOR_CYAN"
+_alyss_eza_add gn "$ALYSS_COLOR_FG"
+_alyss_eza_add lc "$ALYSS_COLOR_MUTED"
+_alyss_eza_add lm "$ALYSS_COLOR_MUTED"
+_alyss_eza_add ur "$ALYSS_COLOR_BLUE"
+_alyss_eza_add uw "$ALYSS_COLOR_BLUE"
+_alyss_eza_add ux "$ALYSS_COLOR_GREEN"
+_alyss_eza_add ue "$ALYSS_COLOR_BLUE"
+_alyss_eza_add gr "$ALYSS_COLOR_BLUE"
+_alyss_eza_add gw "$ALYSS_COLOR_BLUE"
+_alyss_eza_add gx "$ALYSS_COLOR_GREEN"
+_alyss_eza_add tr "$ALYSS_COLOR_RED"
+_alyss_eza_add tw "$ALYSS_COLOR_RED"
+_alyss_eza_add tx "$ALYSS_COLOR_RED"
 _alyss_eza_add sn "$ALYSS_COLOR_GREEN"
 _alyss_eza_add sb "$ALYSS_COLOR_GREEN"
 _alyss_eza_add ga "$ALYSS_COLOR_GREEN"
@@ -173,28 +196,13 @@ if command -v zoxide >/dev/null 2>&1; then
 fi
 
 # --- Aliases and helpers --------------------------------------------------
-alias ls='eza --group-directories-first --color=auto --classify=auto'
-alias ll='eza --long --header --group-directories-first --smart-group'
-alias la='eza --long --all --header --group-directories-first --smart-group'
-alias lt='eza --tree --level=2 --group-directories-first'
-alias tree='eza --tree --group-directories-first'
-alias lg='eza --long --header --group-directories-first --smart-group --git'
+alias ls='eza --long --header --group-directories-first --smart-group --classify=auto --icons=auto --color=auto --time-style=long-iso'
 alias cat='bat --paging=never --style=auto'
+alias tree='eza --tree --level=1 --group-directories-first --classify=auto --icons=auto --color=auto'
 alias ..='cd ..'
 alias ...='cd ../..'
 alias df='df -h'
-alias free='free -h'
-alias top='btop'
-alias ip='ip -color=auto'
 alias ports='ss -tulpn'
-alias g='git'
-alias gs='git status --short --branch'
-alias gd='git diff'
-alias gl='git log --oneline --graph --decorate -20'
-alias ga='git add'
-alias gc='git commit'
-alias gp='git push'
-alias gpl='git pull'
 reload() {
     exec zsh
 }

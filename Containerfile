@@ -110,6 +110,17 @@ RUN curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o /tmp/starship.tar.gz \
     install -Dm0755 /starship-dir/starship /starship && \
     rm -rf /tmp/starship.tar.gz /starship-dir
 
+# Geist Mono Regular, the terminal font, from the official release.
+FROM quay.io/fedora/fedora-bootc:45 AS geist-mono-download
+RUN dnf5 install -y --setopt=install_weak_deps=False curl-minimal unzip && \
+    curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o /tmp/geist.zip \
+        https://github.com/vercel/geist-font/releases/download/v1.10.0/geist-font-v1.10.0.zip && \
+    printf '%s  %s\n' d1d0044f445342e257e83689207d38c0ebb027906b37f353d31ffb773af13232 /tmp/geist.zip | sha256sum -c - && \
+    mkdir -p /geist-mono /geist-license && \
+    unzip -j /tmp/geist.zip geist-font/GeistMono/ttf/GeistMono-Regular.ttf -d /geist-mono && \
+    unzip -j /tmp/geist.zip geist-font/OFL.txt -d /geist-license && \
+    rm -f /tmp/geist.zip
+
 # Universal Blue images with the signed OGC kernel and NVIDIA open driver.
 # They are only published for x86_64.
 FROM --platform=linux/amd64 ghcr.io/ublue-os/akmods-nvidia-open:ogc-45 AS akmods-ogc-nvidia
@@ -251,6 +262,9 @@ COPY --from=updater-download /alyss-updater /usr/bin/alyss-updater
 COPY --from=utilities-download /alyss-utilities /usr/bin/alyss-utilities
 # Starship, Antidote and the Zsh plugins, one layer per package.
 COPY --from=starship-download /starship /usr/bin/starship
+# Geist Mono Regular for the terminal, in its own layer with its license.
+COPY --from=geist-mono-download /geist-mono/GeistMono-Regular.ttf /usr/share/fonts/geist-mono/GeistMono-Regular.ttf
+COPY --from=geist-mono-download /geist-license/OFL.txt /usr/share/licenses/geist-font/OFL.txt
 COPY --from=antidote-src /antidote /usr/share/alyss/zsh/antidote
 COPY --from=plugin-fzf-tab /plugin /usr/share/alyss/zsh/plugins/fzf-tab
 COPY --from=plugin-zsh-autosuggestions /plugin /usr/share/alyss/zsh/plugins/zsh-autosuggestions
