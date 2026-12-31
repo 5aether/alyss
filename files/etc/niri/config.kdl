@@ -42,6 +42,30 @@ window-rule {
     max-height 736
 }
 
+window-rule {
+    match app-id="^steam$" title="^notificationtoasts_.*_desktop$"
+
+    open-floating true
+    open-focused false
+    default-floating-position x=0 y=0 relative-to="bottom-right"
+
+    min-width 280
+    max-width 280
+    min-height 76
+    max-height 76
+
+    border {
+        off
+    }
+    focus-ring {
+        off
+    }
+    shadow {
+        off
+    }
+    geometry-corner-radius 0
+}
+
 binds {
     Mod+T hotkey-overlay-title="Open a Terminal: kitty" { spawn "kitty"; }
 
