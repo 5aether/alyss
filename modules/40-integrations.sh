@@ -45,35 +45,63 @@ XDG_CONFIG_HOME=/etc/skel/.config \
 XDG_DATA_HOME=/etc/skel/.local/share \
     mandara setup --compositor niri --autostart
 
-# Keep Mandara's GTK integration on for new users, so its palette is written
-# into ~/.config/gtk-3.0 and ~/.config/gtk-4.0 (and picked up by Flatpaks).
+# Keep Mandara's GTK and kitty integrations on for new users, so its palette is
+# written into ~/.config/gtk-3.0, ~/.config/gtk-4.0 (and picked up by Flatpaks)
+# and ~/.config/kitty/themes/mandara.conf, which kitty includes.
 mandara_config="/etc/skel/.config/mandara/config.toml"
 if [[ -f "${mandara_config}" ]]; then
     python3 - "${mandara_config}" <<'PY'
+import re
 import sys
+
+KEYS = ('gtk4', 'kitty')
+
 path = sys.argv[1]
 text = open(path).read()
 lines = text.splitlines(keepends=True)
 out = []
 in_integrations = False
-seen = False
+has_integrations = False
+seen = set()
+key_re = re.compile(r'^\s*(gtk4|kitty)\s*=')
 for line in lines:
     stripped = line.strip()
-    if stripped.startswith('[') and stripped.endswith(']'):
-        in_integrations = (stripped == '[integrations]')
+    section = re.match(r'^\[([^\]]+)\]', stripped)
+    if section:
+        in_integrations = (section.group(1).strip() == 'integrations')
+        has_integrations = has_integrations or in_integrations
         out.append(line)
         continue
-    if in_integrations and stripped.startswith('gtk4'):
-        out.append('gtk4 = true\n')
-        seen = True
+    match = key_re.match(line) if in_integrations else None
+    if match:
+        key = match.group(1)
+        if key not in seen:
+            out.append(f'{key} = true\n')
+            seen.add(key)
     else:
         out.append(line)
-if not seen:
-    if '[integrations]' not in text:
-        out.append('\n[integrations]\n')
-    out.append('gtk4 = true\n')
+missing = [key for key in KEYS if key not in seen]
+if missing:
+    if has_integrations:
+        for index, line in enumerate(out):
+            if line.strip() == '[integrations]':
+                insert_at = index + 1
+                break
+        out[insert_at:insert_at] = [f'{key} = true\n' for key in missing]
+    else:
+        if out and not out[-1].endswith('\n'):
+            out[-1] += '\n'
+        if out and out[-1].strip():
+            out.append('\n')
+        out.append('[integrations]\n')
+        out.extend(f'{key} = true\n' for key in missing)
 open(path, 'w').write(''.join(out))
 PY
+    if ! grep -Eq '^gtk4 = true$' "${mandara_config}" ||
+        ! grep -Eq '^kitty = true$' "${mandara_config}"; then
+        echo "ERROR: Mandara gtk4 and kitty integrations are not enabled" >&2
+        exit 1
+    fi
 fi
 
 # Create the default user folders (Desktop, Documents, Downloads, ...) and
@@ -142,6 +170,29 @@ if [[ ! -f /usr/share/applications/alyss-utilities.desktop ]]; then
     echo "ERROR: missing Alyss Utilities desktop file" >&2
     exit 1
 fi
+
+# The shell theme service writes ~/.config/zsh/mandara.zsh and
+# ~/.config/starship.toml from the Mandara colors at login and when the
+# generated GTK or kitty theme files change.
+for file in \
+    /usr/lib/systemd/user/alyss-shell-theme.service \
+    /usr/lib/systemd/user/alyss-shell-theme.path; do
+    if [[ ! -f "${file}" ]]; then
+        echo "ERROR: missing shell theme unit: ${file}" >&2
+        exit 1
+    fi
+done
+if [[ ! -x /usr/libexec/alyss/shell-theme ]]; then
+    echo "ERROR: /usr/libexec/alyss/shell-theme is missing or not executable" >&2
+    exit 1
+fi
+install -d -m 0755 \
+    /etc/systemd/user/default.target.wants \
+    /etc/systemd/user/paths.target.wants
+ln -sfn /usr/lib/systemd/user/alyss-shell-theme.service \
+    /etc/systemd/user/default.target.wants/alyss-shell-theme.service
+ln -sfn /usr/lib/systemd/user/alyss-shell-theme.path \
+    /etc/systemd/user/paths.target.wants/alyss-shell-theme.path
 
 # The automatic update check runs for every user and notifies the user when
 # a new Alyss release exists. The settings in Alyss Updater enable or disable

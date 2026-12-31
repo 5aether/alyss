@@ -1,0 +1,13 @@
+# Zsh plugins bundled in the Alyss image. Antidote reads this list at build
+# time and writes the static load file /usr/share/alyss/zsh/plugins.zsh.
+#
+# Order matters: fzf-tab loads before the plugins that wrap completion
+# widgets, and zsh-syntax-highlighting loads last. zsh-completions only adds
+# its src directory to fpath; .zshrc adds it before compinit, so it is not
+# listed here.
+/usr/share/alyss/zsh/plugins/fzf-tab
+/usr/share/alyss/zsh/plugins/zsh-autosuggestions
+/usr/share/alyss/zsh/plugins/zsh-history-substring-search
+/usr/share/alyss/zsh/plugins/zsh-autopair
+/usr/share/alyss/zsh/plugins/zsh-you-should-use
+/usr/share/alyss/zsh/plugins/zsh-syntax-highlighting

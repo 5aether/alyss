@@ -1,0 +1,9 @@
+[Unit]
+Description=Update Zsh and Starship colors from the Mandara theme
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/alyss/shell-theme
+
+[Install]
+WantedBy=default.target

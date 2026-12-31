@@ -1,0 +1,13 @@
+#!/bin/sh
+# Print include lines for the Mandara-generated kitty themes of this user.
+# kitty runs this script with geninclude: the output is read as part of
+# kitty.conf. Missing files print nothing and are not an error; the static
+# palette in /etc/xdg/kitty/kitty.conf stays active until Mandara writes one.
+themes="${HOME:-}/.config/kitty/themes"
+if [ -n "${HOME:-}" ] && [ -f "${themes}/mandara.conf" ]; then
+    printf 'include %s\n' "${themes}/mandara.conf"
+fi
+if [ -n "${HOME:-}" ] && [ -f "${themes}/noctalia.conf" ]; then
+    printf 'include %s\n' "${themes}/noctalia.conf"
+fi
+exit 0

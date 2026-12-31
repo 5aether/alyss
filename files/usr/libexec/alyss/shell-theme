@@ -1,0 +1,311 @@
+#!/usr/bin/python3
+"""Update the Zsh colors and the Starship config from the Mandara theme.
+
+Mandara generates the GTK colors in ~/.config/gtk-4.0 (noctalia.css from the
+app theme, or mandara-colors.css from the built-in integration) and the
+terminal palette in ~/.config/kitty/themes. This script reads both files,
+falls back to the static Mandara palette in /etc/xdg/kitty/themes/mandara.conf,
+and writes:
+
+  ~/.config/zsh/mandara.zsh   colors for Zsh and its plugins
+  ~/.config/starship.toml     Starship prompt palette
+
+The user service alyss-shell-theme runs it at login and whenever the Mandara
+theme files change.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import sys
+import tempfile
+from pathlib import Path
+
+HOME = Path(os.environ.get("HOME") or Path.home())
+CONFIG_DIR = HOME / ".config"
+STARSHIP_TEMPLATE = Path("/usr/share/alyss/starship/starship.toml.in")
+KITTY_FALLBACK = Path("/etc/xdg/kitty/themes/mandara.conf")
+
+# Mandara Corniche dark palette: the same colors as the static fallback kitty
+# theme in /etc/xdg/kitty/themes/mandara.conf.
+DEFAULT_COLORS = {
+    "bg": "#0a1520",
+    "fg": "#e4f0f4",
+    "muted": "#56646d",
+    "surface": "#12243a",
+    "accent": "#5fe0d4",
+    "accent_fg": "#001311",
+    "red": "#ffa281",
+    "green": "#68d7a1",
+    "yellow": "#cac256",
+    "blue": "#75c7ff",
+    "magenta": "#dda4f7",
+    "cyan": "#2bd8d5",
+}
+
+HEX_RE = re.compile(r"^#([0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
+COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
+IMPORT_RE = re.compile(r"@import\s+(?:url\(\s*)?[\"']?([^\"')]+)[\"']?\s*\)?\s*;")
+DEFINE_RE = re.compile(r"@define-color\s+([A-Za-z0-9_-]+)\s+([^;]+);")
+VAR_RE = re.compile(r"--([A-Za-z0-9_-]+)\s*:\s*([^;]+);")
+PLACEHOLDER_RE = re.compile(r"@[A-Z_]+@")
+
+
+def to_hex(value: str) -> str | None:
+    """Return #rrggbb for a hex color, ignoring alpha. None for other values."""
+    match = HEX_RE.fullmatch(value.strip().strip("\"'"))
+    if not match:
+        return None
+    digits = match.group(1)
+    if len(digits) in (3, 4):
+        digits = "".join(ch * 2 for ch in digits[:3])
+    if len(digits) == 8:
+        digits = digits[:6]
+    if len(digits) != 6:
+        return None
+    return "#" + digits.lower()
+
+
+def rgb(color: str) -> tuple[int, int, int]:
+    return (int(color[1:3], 16), int(color[3:5], 16), int(color[5:7], 16))
+
+
+def mix(a: str, b: str, amount: float) -> str:
+    channels = [
+        round(x + (y - x) * amount)
+        for x, y in zip(rgb(a), rgb(b))
+    ]
+    return "#" + "".join(f"{max(0, min(255, c)):02x}" for c in channels)
+
+
+def luminance(color: str) -> float:
+    r, g, b = rgb(color)
+    return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
+
+
+def parse_kitty_file(path: Path) -> dict[str, str]:
+    colors: dict[str, str] = {}
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return colors
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split(None, 1)
+        if len(parts) != 2:
+            continue
+        key, value = parts
+        color = to_hex("#" + value.strip().lstrip("#"))
+        if color:
+            colors[key] = color
+    return colors
+
+
+def parse_css_file(
+    path: Path, seen: set[Path] | None = None, depth: int = 0
+) -> dict[str, str]:
+    """Read @define-color entries and :root variables from a GTK CSS file.
+
+    Local @import lines are followed, so gtk.css can point at the generated
+    Mandara file. References such as @window_bg_color are resolved.
+    """
+    colors: dict[str, str] = {}
+    if depth > 3:
+        return colors
+    if seen is None:
+        seen = set()
+    try:
+        resolved = path.resolve()
+        if resolved in seen:
+            return colors
+        seen.add(resolved)
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return colors
+
+    text = COMMENT_RE.sub("", text)
+    for match in IMPORT_RE.finditer(text):
+        target = match.group(1).strip()
+        if target.startswith("file://"):
+            target = target[7:]
+        if target.startswith(("http://", "https://", "data:")):
+            continue
+        imported = Path(target)
+        if not imported.is_absolute():
+            imported = path.parent / imported
+        if imported.is_file():
+            colors.update(parse_css_file(imported, seen, depth + 1))
+
+    raw: dict[str, str] = {}
+    for match in DEFINE_RE.finditer(text):
+        raw[match.group(1)] = match.group(2).strip()
+    for match in VAR_RE.finditer(text):
+        raw[match.group(1)] = match.group(2).strip()
+
+    def resolve(name: str, hops: int = 0) -> str | None:
+        if name in colors:
+            return colors[name]
+        value = raw.get(name)
+        if value is None or hops > 8:
+            return None
+        if value.startswith("@"):
+            return resolve(value[1:].strip(), hops + 1)
+        return to_hex(value)
+
+    for name in raw:
+        color = resolve(name)
+        if color:
+            colors[name] = color
+    return colors
+
+
+def read_gtk_colors() -> dict[str, str]:
+    """Return the GTK colors generated by Mandara for the active look."""
+    for version in ("gtk-4.0", "gtk-3.0"):
+        directory = CONFIG_DIR / version
+        for name in ("noctalia.css", "mandara-colors.css", "gtk.css"):
+            path = directory / name
+            if path.is_file():
+                colors = parse_css_file(path)
+                if "window_bg_color" in colors and "window_fg_color" in colors:
+                    return colors
+    return {}
+
+
+def build_palette() -> dict[str, str]:
+    gtk = read_gtk_colors()
+    kitty = parse_kitty_file(KITTY_FALLBACK)
+    for name in ("mandara.conf", "noctalia.conf"):
+        path = CONFIG_DIR / "kitty" / "themes" / name
+        if path.is_file():
+            kitty.update(parse_kitty_file(path))
+
+    palette = dict(DEFAULT_COLORS)
+
+    bg = gtk.get("window_bg_color") or kitty.get("background")
+    fg = gtk.get("window_fg_color") or kitty.get("foreground")
+    accent = (
+        gtk.get("accent_bg_color")
+        or gtk.get("accent_color")
+        or kitty.get("cursor")
+    )
+    accent_fg = gtk.get("accent_fg_color") or kitty.get("cursor_text_color")
+    surface = (
+        gtk.get("card_bg_color")
+        or gtk.get("popover_bg_color")
+        or gtk.get("headerbar_bg_color")
+    )
+    if bg:
+        palette["bg"] = bg
+    if fg:
+        palette["fg"] = fg
+    if accent:
+        palette["accent"] = accent
+    if accent_fg:
+        palette["accent_fg"] = accent_fg
+    if surface:
+        palette["surface"] = surface
+    elif gtk and bg and fg:
+        palette["surface"] = mix(palette["bg"], palette["fg"], 0.08)
+
+    ansi = [kitty.get(f"color{i}") for i in range(16)]
+    light = luminance(palette["bg"]) > 0.5
+
+    def ansi_at(base: int, bright: int, fallback: str) -> str:
+        candidates = (base, bright) if light else (bright, base)
+        for index in candidates:
+            color = ansi[index]
+            if color:
+                return color
+        return fallback
+
+    palette["muted"] = ansi[8] or mix(palette["fg"], palette["bg"], 0.45)
+    palette["red"] = ansi_at(1, 9, DEFAULT_COLORS["red"])
+    palette["green"] = ansi_at(2, 10, DEFAULT_COLORS["green"])
+    palette["yellow"] = ansi_at(3, 11, DEFAULT_COLORS["yellow"])
+    palette["blue"] = ansi_at(4, 12, DEFAULT_COLORS["blue"])
+    palette["magenta"] = ansi_at(5, 13, DEFAULT_COLORS["magenta"])
+    palette["cyan"] = ansi_at(6, 14, DEFAULT_COLORS["cyan"])
+
+    for key, value in palette.items():
+        if not re.fullmatch(r"#[0-9a-f]{6}", value):
+            palette[key] = DEFAULT_COLORS[key]
+    return palette
+
+
+ZSH_VARS = [
+    ("BG", "bg"),
+    ("FG", "fg"),
+    ("MUTED", "muted"),
+    ("SURFACE", "surface"),
+    ("ACCENT", "accent"),
+    ("ACCENT_FG", "accent_fg"),
+    ("RED", "red"),
+    ("GREEN", "green"),
+    ("YELLOW", "yellow"),
+    ("BLUE", "blue"),
+    ("MAGENTA", "magenta"),
+    ("CYAN", "cyan"),
+]
+
+
+def zsh_colors_text(palette: dict[str, str]) -> str:
+    lines = [
+        "# Generated by Alyss from the Mandara theme (GTK4 and kitty colors).",
+        "# Do not edit: alyss-shell-theme replaces this file when the theme changes.",
+    ]
+    for name, key in ZSH_VARS:
+        lines.append(f"typeset -g ALYSS_COLOR_{name}='{palette[key]}'")
+    return "\n".join(lines) + "\n"
+
+
+def starship_text(palette: dict[str, str]) -> str:
+    try:
+        template = STARSHIP_TEMPLATE.read_text(encoding="utf-8")
+    except OSError as error:
+        raise SystemExit(f"ERROR: cannot read {STARSHIP_TEMPLATE}: {error}") from error
+    for name, key in ZSH_VARS:
+        template = template.replace(f"@{name}@", palette[key])
+    leftover = PLACEHOLDER_RE.search(template)
+    if leftover:
+        raise SystemExit(
+            f"ERROR: unknown placeholder {leftover.group(0)} in {STARSHIP_TEMPLATE}"
+        )
+    return template
+
+
+def write_if_changed(path: Path, text: str) -> None:
+    try:
+        if path.read_text(encoding="utf-8") == text:
+            return
+    except OSError:
+        pass
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.chmod(temporary, 0o644)
+        os.replace(temporary, path)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
+def main() -> int:
+    palette = build_palette()
+    write_if_changed(CONFIG_DIR / "zsh" / "mandara.zsh", zsh_colors_text(palette))
+    write_if_changed(CONFIG_DIR / "starship.toml", starship_text(palette))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

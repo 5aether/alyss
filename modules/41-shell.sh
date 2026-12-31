@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# Build the static Antidote plugin loader and check the Zsh, Starship, kitty
+# and Mandara shell integration. Runs after module 40 copies files/.
+set -euo pipefail
+
+antidote=/usr/share/alyss/zsh/antidote/antidote.zsh
+plugins_file=/usr/share/alyss/zsh/zsh_plugins.txt
+plugins_static=/usr/share/alyss/zsh/plugins.zsh
+
+required_files=(
+    /usr/bin/zsh
+    /usr/bin/starship
+    /usr/bin/fzf
+    /usr/bin/zoxide
+    /usr/bin/eza
+    /usr/bin/bat
+    /usr/bin/rg
+    /usr/bin/fd
+    /usr/bin/btop
+    "${antidote}"
+    "${plugins_file}"
+    /usr/share/alyss/zsh/default-colors.zsh
+    /usr/share/alyss/starship/starship.toml.in
+    /usr/libexec/alyss/shell-theme
+    /usr/libexec/alyss/kitty-theme-include
+    /etc/xdg/kitty/kitty.conf
+    /etc/skel/.zshrc
+    /etc/skel/.config/zsh/zsh_plugins.txt
+)
+for path in "${required_files[@]}"; do
+    if [[ ! -f "${path}" ]]; then
+        echo "ERROR: missing shell file: ${path}" >&2
+        exit 1
+    fi
+done
+
+for helper in /usr/libexec/alyss/shell-theme /usr/libexec/alyss/kitty-theme-include; do
+    if [[ ! -x "${helper}" ]]; then
+        echo "ERROR: shell helper is not executable: ${helper}" >&2
+        exit 1
+    fi
+done
+
+if [[ ! -x /usr/bin/zsh ]] || ! grep -qx '/usr/bin/zsh' /etc/shells; then
+    echo "ERROR: zsh is not a valid login shell" >&2
+    exit 1
+fi
+if ! grep -qx 'SHELL=/usr/bin/zsh' /etc/default/useradd 2>/dev/null; then
+    echo "ERROR: zsh is not the default shell for new users" >&2
+    exit 1
+fi
+for file in /etc/skel/.bashrc /etc/skel/.bash_profile /etc/skel/.bash_logout; do
+    if [[ -e "${file}" ]]; then
+        echo "ERROR: bash startup file left for new users: ${file}" >&2
+        exit 1
+    fi
+done
+if ! grep -q '^geninclude /usr/libexec/alyss/kitty-theme-include' /etc/xdg/kitty/kitty.conf; then
+    echo "ERROR: kitty does not include the Mandara theme helper" >&2
+    exit 1
+fi
+
+check_plugin() {
+    local name=$1 entry=$2
+    local dir="/usr/share/alyss/zsh/plugins/${name}"
+    if [[ ! -f "${dir}/${entry}" ]]; then
+        echo "ERROR: plugin ${name} is missing ${entry}" >&2
+        exit 1
+    fi
+}
+check_plugin fzf-tab fzf-tab.plugin.zsh
+check_plugin zsh-autosuggestions zsh-autosuggestions.plugin.zsh
+check_plugin zsh-history-substring-search zsh-history-substring-search.plugin.zsh
+check_plugin zsh-autopair autopair.plugin.zsh
+check_plugin zsh-you-should-use you-should-use.plugin.zsh
+check_plugin zsh-syntax-highlighting zsh-syntax-highlighting.plugin.zsh
+check_plugin zsh-completions zsh-completions.plugin.zsh
+if [[ ! -d /usr/share/alyss/zsh/plugins/zsh-completions/src ]]; then
+    echo "ERROR: zsh-completions has no src directory" >&2
+    exit 1
+fi
+
+# Downloaded sources are unpacked from tarballs: no git repository may ship.
+if find /usr/share/alyss/zsh -name .git -print -quit | grep -q .; then
+    echo "ERROR: a git repository is left under /usr/share/alyss/zsh" >&2
+    exit 1
+fi
+
+workdir=$(mktemp -d)
+trap 'rm -rf "${workdir}"' EXIT
+
+# Assemble the static plugin loader with Antidote. All bundles are local
+# directories, so no network or git clone happens here.
+HOME="${workdir}" zsh -f -c \
+    "source '${antidote}'; antidote bundle < '${plugins_file}'" > "${workdir}/plugins.zsh"
+for name in fzf-tab zsh-autosuggestions zsh-history-substring-search \
+    zsh-autopair zsh-you-should-use zsh-syntax-highlighting; do
+    if ! grep -q "plugins/${name}/" "${workdir}/plugins.zsh"; then
+        echo "ERROR: Antidote did not load plugin ${name}" >&2
+        exit 1
+    fi
+done
+install -m 0644 "${workdir}/plugins.zsh" "${plugins_static}"
+
+for file in \
+    /etc/skel/.zshrc \
+    /usr/share/alyss/zsh/default-colors.zsh \
+    "${plugins_static}"; do
+    zsh -n "${file}"
+done
+
+# Check the theme generator with a clean home: it must use the static Mandara
+# fallback, write both files and leave no template placeholder behind.
+test_home="${workdir}/home"
+mkdir -p "${test_home}"
+HOME="${test_home}" /usr/libexec/alyss/shell-theme
+for file in \
+    "${test_home}/.config/zsh/mandara.zsh" \
+    "${test_home}/.config/starship.toml"; do
+    if [[ ! -s "${file}" ]]; then
+        echo "ERROR: shell-theme did not write ${file}" >&2
+        exit 1
+    fi
+done
+zsh -n "${test_home}/.config/zsh/mandara.zsh"
+if grep -Eq '@[A-Z_]+@' "${test_home}/.config/starship.toml"; then
+    echo "ERROR: shell-theme left a placeholder in starship.toml" >&2
+    exit 1
+fi
+grep -q "^typeset -g ALYSS_COLOR_ACCENT='#" "${test_home}/.config/zsh/mandara.zsh"

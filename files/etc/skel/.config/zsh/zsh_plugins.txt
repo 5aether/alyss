@@ -1,0 +1,9 @@
+# Personal Zsh plugins loaded with Antidote (https://antidote.sh).
+# The plugins bundled with Alyss load automatically. Add one plugin per line,
+# for example:
+#
+#   zsh-users/zsh-autosuggestions
+#   ohmyzsh/ohmyzsh path:plugins/extract
+#
+# Antidote clones GitHub plugins into the user cache on first use. Lines that
+# start with # are comments, so this file is ignored until you add a plugin.
