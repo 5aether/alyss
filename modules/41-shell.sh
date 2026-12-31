@@ -146,9 +146,9 @@ python3 -c 'import sys, xml.etree.ElementTree as ET; ET.parse(sys.argv[1])' \
     /usr/share/alyss/fonts/alyss-fonts.conf
 python3 -c 'import sys, xml.etree.ElementTree as ET; ET.parse(sys.argv[1])' \
     /usr/share/alyss/fonts/flatpak-fonts.conf
-if ! grep -q '^FONTCONFIG_FILE=/usr/share/alyss/fonts/flatpak-fonts.conf$' \
+if ! grep -q 'ENV_LINE = "FONTCONFIG_FILE=/usr/share/alyss/fonts/flatpak-fonts.conf"' \
     /usr/libexec/alyss/flatpak-preinstall ||
-    ! grep -q '/usr/share/alyss/fonts:ro' \
+    ! grep -q '"/usr/share/alyss/fonts:ro"' \
     /usr/libexec/alyss/flatpak-preinstall; then
     echo "ERROR: Flatpak does not use the Alyss font defaults" >&2
     exit 1
