@@ -75,6 +75,13 @@ if [[ "$(env -u ZDOTDIR zsh -c 'print -r -- "${ZDOTDIR:-}"')" != /usr/share/alys
     echo "ERROR: zsh does not read ZDOTDIR from /etc/zshenv" >&2
     exit 1
 fi
+# kitty exports ZDOTDIR pointing at its shell integration. The image must still
+# select its own configuration, or kitty sessions would not load bash-free
+# Zsh setup and plugins.
+if [[ "$(ZDOTDIR=/usr/lib64/kitty/shell-integration/zsh zsh -c 'print -r -- "${ZDOTDIR:-}"')" != /usr/share/alyss/zsh/zdotdir ]]; then
+    echo "ERROR: zsh keeps the kitty ZDOTDIR instead of the image configuration" >&2
+    exit 1
+fi
 for file in \
     /etc/skel/.bashrc /etc/skel/.bash_profile /etc/skel/.bash_logout \
     /etc/skel/.zshrc /etc/skel/.zprofile; do

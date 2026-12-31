@@ -117,10 +117,20 @@ alias ...='cd ../..'
 alias df='df -h'
 alias free='free -h'
 alias top='btop'
+alias tree='eza --tree --group-directories-first'
+alias ip='ip -color=auto'
+alias ports='ss -tulpn'
 alias g='git'
 alias gs='git status --short --branch'
 alias gd='git diff'
 alias gl='git log --oneline --graph --decorate -20'
+alias ga='git add'
+alias gc='git commit'
+alias gp='git push'
+alias gpl='git pull'
+reload() {
+    exec zsh
+}
 
 mkcd() {
     mkdir -p -- "$1" && cd -- "$1"
@@ -131,4 +141,18 @@ if command -v starship >/dev/null 2>&1; then
     eval "$(starship init zsh)"
 else
     PROMPT='%F{cyan}%~%f %# '
+fi
+
+# --- Kitty shell integration ----------------------------------------------
+# kitty sets ZDOTDIR to its own shell-integration directory, but /etc/zshenv
+# replaces it with the Alyss directory so this configuration always loads.
+# Load kitty's integration here to keep prompt marks, titles and cwd tracking.
+if [[ -o interactive && -n ${KITTY_SHELL_INTEGRATION:-} ]]; then
+    kitty_integration="${KITTY_INSTALLATION_DIR:-/usr/lib64/kitty}/shell-integration/zsh/kitty-integration"
+    if [[ -r "$kitty_integration" ]]; then
+        autoload -Uz -- "$kitty_integration"
+        kitty-integration
+        unfunction -- kitty-integration
+    fi
+    unset kitty_integration
 fi

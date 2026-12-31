@@ -1,8 +1,8 @@
 # Alyss: read the Zsh configuration shipped in the system image.
 # The image owns the shell setup for every user, so zsh ignores user startup
 # files in ~ and does not run the zsh-newuser-install wizard.
+# Set ZDOTDIR even when the parent process sets it (kitty points it at its own
+# shell-integration directory); .zshrc loads the kitty integration itself.
 # Personal Antidote plugins can go in ~/.config/zsh/zsh_plugins.txt.
-if [[ -z ${ZDOTDIR:-} ]]; then
 ZDOTDIR=/usr/share/alyss/zsh/zdotdir
 export ZDOTDIR
-fi
