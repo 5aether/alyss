@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Give existing local users the Zsh login shell.
+# New users get Zsh from /etc/default/useradd and /etc/skel. Accounts in the
+# local /etc/passwd are not part of the image, so this runs once at boot,
+# before the login manager: every regular user that still logs in with bash
+# moves to zsh. The marker makes the change one-time, so a user can choose
+# another shell later without the image changing it back.
+set -euo pipefail
+
+zsh=/usr/bin/zsh
+marker=/var/lib/alyss/default-shell.done
+
+if [[ -e "${marker}" ]]; then
+    exit 0
+fi
+if [[ ! -x "${zsh}" ]]; then
+    echo "ERROR: missing zsh: ${zsh}" >&2
+    exit 1
+fi
+usermod="$(command -v usermod || true)"
+if [[ -z "${usermod}" ]]; then
+    echo "ERROR: usermod is missing" >&2
+    exit 1
+fi
+
+# zsh is a valid login shell for chsh and usermod.
+if ! grep -qxF "${zsh}" /etc/shells; then
+    printf '%s\n' "${zsh}" >> /etc/shells
+fi
+
+mapfile -t users < <(
+    awk -F: '$3 >= 1000 && $3 < 60000 && ($7 == "/bin/bash" || $7 == "/usr/bin/bash") { print $1 }' /etc/passwd
+)
+for user in "${users[@]}"; do
+    "${usermod}" --shell "${zsh}" "${user}"
+done
+
+install -d -m 0755 "${marker%/*}"
+: > "${marker}"

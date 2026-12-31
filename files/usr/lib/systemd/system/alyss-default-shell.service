@@ -1,0 +1,13 @@
+[Unit]
+Description=Set Zsh as the login shell for existing users
+After=local-fs.target
+Before=greetd.service
+ConditionPathExists=!/var/lib/alyss/default-shell.done
+ConditionPathExists=/usr/bin/zsh
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/alyss/default-shell
+
+[Install]
+WantedBy=multi-user.target

@@ -23,6 +23,8 @@ required_files=(
     /usr/share/alyss/starship/starship.toml.in
     /usr/libexec/alyss/shell-theme
     /usr/libexec/alyss/kitty-theme-include
+    /usr/libexec/alyss/default-shell
+    /usr/lib/systemd/system/alyss-default-shell.service
     /etc/xdg/kitty/kitty.conf
     /etc/skel/.zshrc
     /etc/skel/.config/zsh/zsh_plugins.txt
@@ -34,12 +36,26 @@ for path in "${required_files[@]}"; do
     fi
 done
 
-for helper in /usr/libexec/alyss/shell-theme /usr/libexec/alyss/kitty-theme-include; do
+for helper in \
+    /usr/libexec/alyss/shell-theme \
+    /usr/libexec/alyss/kitty-theme-include \
+    /usr/libexec/alyss/default-shell; do
     if [[ ! -x "${helper}" ]]; then
         echo "ERROR: shell helper is not executable: ${helper}" >&2
         exit 1
     fi
 done
+
+# Existing users that still log in with bash move to zsh at the first boot.
+if [[ ! -x /usr/bin/usermod ]]; then
+    echo "ERROR: usermod is missing" >&2
+    exit 1
+fi
+systemctl enable alyss-default-shell.service
+if [[ ! -L /etc/systemd/system/multi-user.target.wants/alyss-default-shell.service ]]; then
+    echo "ERROR: alyss-default-shell.service is not enabled" >&2
+    exit 1
+fi
 
 if [[ ! -x /usr/bin/zsh ]] || ! grep -qx '/usr/bin/zsh' /etc/shells; then
     echo "ERROR: zsh is not a valid login shell" >&2
