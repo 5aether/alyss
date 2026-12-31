@@ -3,6 +3,6 @@
 # files in ~ and does not run the zsh-newuser-install wizard.
 # Personal Antidote plugins can go in ~/.config/zsh/zsh_plugins.txt.
 if [[ -z ${ZDOTDIR:-} ]]; then
-    ZDOTDIR=/usr/share/alyss/zsh/zdotdir
-    export ZDOTDIR
+ZDOTDIR=/usr/share/alyss/zsh/zdotdir
+export ZDOTDIR
 fi
