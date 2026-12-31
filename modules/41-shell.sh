@@ -355,7 +355,8 @@ grep -q '<string>#cfbdfe</string>' "${test_home}/.config/bat/themes/alyss.tmThem
 sleep 1
 sed -i 's/#cfbdfe/#b4a0ff/' "${test_home}/.config/gtk-4.0/noctalia.css"
 printf 'HOME_ZSHRC_LOADED=1\n' > "${test_home}/.zshrc"
-if ! env -u ZDOTDIR HOME="${test_home}" zsh -i -c '
+set +e
+env -u ZDOTDIR HOME="${test_home}" zsh -i -c '
     [[ -z "${HOME_ZSHRC_LOADED:-}" ]] || exit 10
     [[ "${PROMPT}" == *starship* ]] || exit 12
     (( $+functions[prompt_starship_precmd] )) || exit 13
@@ -373,8 +374,12 @@ if ! env -u ZDOTDIR HOME="${test_home}" zsh -i -c '
         alias "${removed}" >/dev/null 2>&1 && exit 24
     done
     exit 0
-' </dev/null >/dev/null 2>&1; then
-    echo "ERROR: Zsh does not load the image configuration" >&2
+' </dev/null >/tmp/alyss-zsh-test.out 2>&1
+zsh_status=$?
+set -e
+if (( zsh_status != 0 )); then
+    echo "ERROR: Zsh does not load the image configuration (status ${zsh_status})" >&2
+    cat /tmp/alyss-zsh-test.out >&2
     exit 1
 fi
 grep -qx "typeset -g ALYSS_COLOR_ACCENT='#b4a0ff'" \
