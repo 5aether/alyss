@@ -30,9 +30,11 @@ required_files=(
     /usr/lib/systemd/system/alyss-default-shell.service
     /etc/xdg/kitty/kitty.conf
     /usr/share/alyss/kitty/copy-clean.py
-    /usr/share/fonts/geist-mono/GeistMono-Regular.ttf
-    /usr/share/licenses/geist-font/OFL.txt
+    /usr/share/fonts/geist-mono-nerd/GeistMonoNerdFont-Regular.otf
+    /usr/share/licenses/geist-mono-nerd/LICENSE
     /etc/fonts/conf.d/99-alyss-fonts.conf
+    /usr/share/alyss/fonts/alyss-fonts.conf
+    /usr/share/alyss/fonts/flatpak-fonts.conf
     /etc/zshenv
     /etc/zshrc
     /usr/share/alyss/zsh/zdotdir/.zshrc
@@ -105,32 +107,61 @@ if ! grep -q '^map ctrl+shift+c kitten /usr/share/alyss/kitty/copy-clean.py$' /e
     echo "ERROR: kitty does not use the clean copy helper" >&2
     exit 1
 fi
-if ! grep -q '^font_family[[:space:]]*Geist Mono$' /etc/xdg/kitty/kitty.conf; then
-    echo "ERROR: kitty does not use Geist Mono as terminal font" >&2
+if ! grep -q '^font_family[[:space:]]*GeistMono Nerd Font$' /etc/xdg/kitty/kitty.conf; then
+    echo "ERROR: kitty does not use GeistMono Nerd Font as terminal font" >&2
     exit 1
 fi
 
-# Fonts: Inter for every GUI, Geist Mono for terminals, and Noto for symbols,
-# styled Unicode letters, emoji and CJK text. Fontconfig picks them from the
-# generic families, so every app sees them without a per-app setting.
+# Fonts: Inter for every GUI, GeistMono Nerd Font for terminals, and Noto for
+# symbols, styled Unicode letters, emoji and CJK text. Fontconfig picks them
+# from the generic families, so every app sees them without a per-app setting.
 fc-cache -f >/dev/null 2>&1 || true
 font_families="$(fc-list : family | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | sort -u)"
 for family in \
-    'Inter' 'Geist Mono' 'Noto Sans' 'Noto Sans Math' 'Noto Sans Symbols' \
-    'Noto Sans Symbols 2' 'Noto Emoji' 'Noto Color Emoji' 'Noto Sans CJK SC'; do
+    'Inter' 'GeistMono Nerd Font' 'Noto Sans' 'Noto Sans Math' \
+    'Noto Sans Symbols' 'Noto Sans Symbols 2' 'Noto Emoji' \
+    'Noto Color Emoji' 'Noto Sans CJK SC'; do
     if ! grep -Fqx "${family}" <<< "${font_families}"; then
         echo "ERROR: missing font family: ${family}" >&2
         exit 1
     fi
 done
 for check in \
-    'sans-serif:Inter' 'system-ui:Inter' 'monospace:Geist Mono' \
-    'emoji:Noto Color Emoji'; do
+    'sans-serif:Inter' 'system-ui:Inter' 'Cantarell:Inter' \
+    'Adwaita Sans:Inter' 'monospace:GeistMono Nerd Font' \
+    'Adwaita Sans Mono:GeistMono Nerd Font' \
+    'Geist Mono:GeistMono Nerd Font' 'emoji:Noto Color Emoji'; do
     pattern="${check%%:*}"
     expected="${check#*:}"
     matched="$(fc-match -f '%{family}' "${pattern}" 2>/dev/null || true)"
     if [[ "${matched}" != *"${expected}"* ]]; then
         echo "ERROR: fontconfig maps ${pattern} to '${matched}', expected ${expected}" >&2
+        exit 1
+    fi
+done
+# Flatpak apps use the runtime fontconfig. The wrapper includes it and the
+# Alyss defaults, and the Flatpak override mounts that directory and sets
+# FONTCONFIG_FILE. Check the same wrapper here.
+python3 -c 'import sys, xml.etree.ElementTree as ET; ET.parse(sys.argv[1])' \
+    /usr/share/alyss/fonts/alyss-fonts.conf
+python3 -c 'import sys, xml.etree.ElementTree as ET; ET.parse(sys.argv[1])' \
+    /usr/share/alyss/fonts/flatpak-fonts.conf
+if ! grep -q '^FONTCONFIG_FILE=/usr/share/alyss/fonts/flatpak-fonts.conf$' \
+    /usr/libexec/alyss/flatpak-preinstall ||
+    ! grep -q '/usr/share/alyss/fonts:ro' \
+    /usr/libexec/alyss/flatpak-preinstall; then
+    echo "ERROR: Flatpak does not use the Alyss font defaults" >&2
+    exit 1
+fi
+for check in \
+    'monospace:GeistMono Nerd Font' 'sans-serif:Inter' \
+    'Cantarell:Inter'; do
+    pattern="${check%%:*}"
+    expected="${check#*:}"
+    with_wrapper="$(FONTCONFIG_FILE=/usr/share/alyss/fonts/flatpak-fonts.conf \
+        fc-match -f '%{family}' "${pattern}" 2>/dev/null || true)"
+    if [[ "${with_wrapper}" != *"${expected}"* ]]; then
+        echo "ERROR: Flatpak fontconfig maps ${pattern} to '${with_wrapper}', expected ${expected}" >&2
         exit 1
     fi
 done

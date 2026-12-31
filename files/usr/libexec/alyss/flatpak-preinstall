@@ -7,17 +7,97 @@ set -uo pipefail
 REPO_CONFIG="/var/lib/flatpak/repo/config"
 
 # Give every system Flatpak read access to the host GTK settings, themes and
-# icons so apps use the same look as the rest of Alyss. /var is machine-local,
-# so the override is written here at boot, not stored in the image.
+# icons so apps use the same look as the rest of Alyss. Also give them the
+# Alyss fontconfig defaults: Flatpak apps do not read the host fontconfig
+# configuration, so FONTCONFIG_FILE points at the wrapper that keeps the
+# runtime config and adds Inter for GUI text and GeistMono Nerd Font for
+# monospace text. /var is machine-local, so the override is written here at
+# boot, not stored in the image. Existing entries from the user are kept.
 OVERRIDES="/var/lib/flatpak/overrides/global"
-if [[ ! -f $OVERRIDES ]]; then
-    mkdir -p "$(dirname "$OVERRIDES")"
-    cat >"$OVERRIDES" <<'EOF'
-[Context]
-filesystems=xdg-config/gtk-3.0:ro;xdg-config/gtk-4.0:ro;xdg-data/themes:ro;xdg-data/icons:ro;
-EOF
-    chmod 0644 "$OVERRIDES"
-fi
+mkdir -p "$(dirname "$OVERRIDES")"
+python3 - "$OVERRIDES" <<'PY'
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+path = Path(sys.argv[1])
+try:
+    text = path.read_text(encoding="utf-8")
+except OSError:
+    text = ""
+
+FILESYSTEMS = ["xdg-config/gtk-3.0:ro", "xdg-config/gtk-4.0:ro",
+               "xdg-data/themes:ro", "xdg-data/icons:ro",
+               "/usr/share/alyss/fonts:ro"]
+ENV_LINE = "FONTCONFIG_FILE=/usr/share/alyss/fonts/flatpak-fonts.conf"
+
+sections = {}
+order = []
+current = None
+for line in text.splitlines():
+    stripped = line.strip()
+    if stripped.startswith("[") and stripped.endswith("]"):
+        current = stripped[1:-1]
+        if current not in sections:
+            sections[current] = []
+            order.append(current)
+    elif current is not None:
+        sections[current].append(line)
+
+context = sections.setdefault("Context", [])
+if "Context" not in order:
+    order.insert(0, "Context")
+indexes = [i for i, line in enumerate(context)
+           if line.strip().startswith("filesystems=")]
+if indexes:
+    index = indexes[0]
+    value = context[index].split("=", 1)[1].strip()
+    entries = [entry for entry in value.split(";") if entry]
+    for entry in FILESYSTEMS:
+        if entry not in entries:
+            entries.append(entry)
+    context[index] = "filesystems=" + ";".join(entries) + ";"
+    for extra in reversed(indexes[1:]):
+        del context[extra]
+else:
+    context.append("filesystems=" + ";".join(FILESYSTEMS) + ";")
+
+environment = sections.setdefault("Environment", [])
+if "Environment" not in order:
+    order.append("Environment")
+indexes = [i for i, line in enumerate(environment)
+           if line.strip().startswith("FONTCONFIG_FILE=")]
+if indexes:
+    environment[indexes[0]] = ENV_LINE
+    for extra in reversed(indexes[1:]):
+        del environment[extra]
+else:
+    environment.append(ENV_LINE)
+
+output = []
+for name in order:
+    output.append(f"[{name}]")
+    output.extend(sections[name])
+result = "\n".join(output).rstrip("\n") + "\n"
+try:
+    if path.read_text(encoding="utf-8") == result:
+        raise SystemExit(0)
+except OSError:
+    pass
+descriptor, temporary = tempfile.mkstemp(prefix=".global.", dir=str(path.parent))
+try:
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        handle.write(result)
+    os.chmod(temporary, 0o644)
+    os.replace(temporary, path)
+except BaseException:
+    try:
+        os.unlink(temporary)
+    except OSError:
+        pass
+    raise
+PY
 
 requested_apps() {
     local dir file
