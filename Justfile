@@ -100,6 +100,10 @@ build $target_image=image_name $tag=default_tag $variant="generic":
     if [[ -n "${ALYSS_VERSION:-}" ]]; then
         BUILD_ARGS+=("--build-arg" "ALYSS_VERSION=${ALYSS_VERSION}")
     fi
+    # Bust the build cache once per day so scheduled builds still refresh
+    # packages, while repeated builds on the same day reuse cached layers.
+    CACHEBUST="${CACHEBUST:-$(date +%Y%m%d)}"
+    BUILD_ARGS+=("--build-arg" "CACHEBUST=${CACHEBUST}")
     if [[ -z "$(git status -s)" ]]; then
         GIT_SHA=$(git rev-parse --short HEAD)
         LABELS+=("--label" "io.artifacthub.package.readme-url=https://raw.githubusercontent.com/{{ repo_organization }}/{{ image_name }}/${GIT_SHA}/README.md")
@@ -121,9 +125,9 @@ build $target_image=image_name $tag=default_tag $variant="generic":
     LABELS+=("--label" "org.opencontainers.image.title={{ image_name }}")
     LABELS+=("--label" "org.opencontainers.image.vendor={{ repo_organization }}")
 
-    # Build the image with Podman. Always build from scratch: the daily builds
-    # must fetch the latest packages and the latest Mandara release.
-    PODMAN_BUILD_ARGS=("${BUILD_ARGS[@]}" "${LABELS[@]}" --target "${VARIANT}" --pull=newer --no-cache --tag "${target_image}:${tag}" --file Containerfile)
+    # Build the image with Podman. Pull newer base images, but reuse cached
+    # layers for unchanged modules. CACHEBUST changes once per day.
+    PODMAN_BUILD_ARGS=("${BUILD_ARGS[@]}" "${LABELS[@]}" --jobs "$(nproc)" --target "${VARIANT}" --pull=newer --tag "${target_image}:${tag}" --file Containerfile)
 
     podman build "${PODMAN_BUILD_ARGS[@]}" .
 

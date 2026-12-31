@@ -153,6 +153,8 @@ FROM quay.io/fedora/fedora-bootc:45 AS build-base
 
 # Alyss version (Fedora major.build number), set by the build workflow.
 ARG ALYSS_VERSION=""
+# Daily cache bust. Its value changes once per day in CI.
+ARG CACHEBUST=""
 
 # Each module is one build step. If you change a module, that step and the
 # steps after it are rebuilt.
@@ -295,6 +297,8 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
 # NVIDIA image uses this image as its base.
 FROM build-base AS generic
 
+ARG CACHEBUST=""
+
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=tmpfs,dst=/tmp \
     NVIDIA=0 /ctx/modules/16-nvidia.sh
@@ -310,6 +314,8 @@ RUN bootc container lint
 # signed kernel modules. This image is published as alyss-nvidia. Every other
 # package comes from the generic image.
 FROM generic AS nvidia
+
+ARG CACHEBUST=""
 
 # The generic image has no repositories. Restore clean Fedora repository files
 # for the NVIDIA package install; module 90 removes them again.

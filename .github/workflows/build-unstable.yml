@@ -129,6 +129,18 @@ jobs:
           ref: unstable
           persist-credentials: false
 
+      - name: Build date
+        id: build-date
+        run: echo "date=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Podman storage cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.home }}/.local/share/containers/storage
+          key: podman-${{ runner.os }}-${{ github.ref_name }}-${{ steps.build-date.outputs.date }}
+          restore-keys: |
+            podman-${{ runner.os }}-${{ github.ref_name }}-
+
       - name: Maximize build space
         uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
 
@@ -204,19 +216,12 @@ jobs:
 
       # Split the images into smaller layers with Chunkah so updates are faster.
       # See https://github.com/coreos/chunkah for details.
-      - name: Rechunk Generic Image
-        id: rechunk-generic
+      - name: Rechunk Images
+        id: rechunk
         run: |
-          just rechunk \
-            ${IMAGE_NAME} \
-            ${DEFAULT_TAG}
-
-      - name: Rechunk NVIDIA Image
-        id: rechunk-nvidia
-        run: |
-          just rechunk \
-            ${NVIDIA_IMAGE_NAME} \
-            ${DEFAULT_TAG}
+          just rechunk "${IMAGE_NAME}" "${DEFAULT_TAG}" &
+          just rechunk "${NVIDIA_IMAGE_NAME}" "${DEFAULT_TAG}" &
+          wait
 
       - name: Generate Build Tags
         id: gen-build-tags
@@ -259,10 +264,13 @@ jobs:
           # Each image is pushed under its own name: alyss is the generic
           # image and alyss-nvidia has the signed NVIDIA driver.
           for name in "${IMAGE_NAME}" "${NVIDIA_IMAGE_NAME}"; do
-            for tag in ${ALIAS_TAGS}; do
-              podman push --digestfile="/tmp/digestfile-${name}" "${name}:${tag}" "${IMAGE_REGISTRY}/${name}:${tag}"
-            done
+            (
+              for tag in ${ALIAS_TAGS}; do
+                podman push --digestfile="/tmp/digestfile-${name}" "${name}:${tag}" "${IMAGE_REGISTRY}/${name}:${tag}"
+              done
+            ) &
           done
+          wait
 
           digest=$(< "/tmp/digestfile-${IMAGE_NAME}")
           nvidia_digest=$(< "/tmp/digestfile-${NVIDIA_IMAGE_NAME}")
@@ -316,6 +324,12 @@ jobs:
           ref: unstable
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Cache npm
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.home }}/.npm
+          key: npm-${{ runner.os }}-copilot
 
       - name: Generate release notes with Copilot
         env:
