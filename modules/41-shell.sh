@@ -372,6 +372,7 @@ if ! env -u ZDOTDIR HOME="${test_home}" zsh -i -c '
     for removed in g gs gd gl ga gc gp gpl ip top free; do
         alias "${removed}" >/dev/null 2>&1 && exit 24
     done
+    exit 0
 ' </dev/null >/dev/null 2>&1; then
     echo "ERROR: Zsh does not load the image configuration" >&2
     exit 1
