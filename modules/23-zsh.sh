@@ -37,6 +37,8 @@ if ! grep -qx 'SHELL=/usr/bin/zsh' /etc/default/useradd; then
     exit 1
 fi
 
-# The user configuration is zsh only. bash stays installed for system scripts,
-# but new users no longer get bash startup files.
-rm -f /etc/skel/.bashrc /etc/skel/.bash_profile /etc/skel/.bash_logout
+# The shell configuration lives in the image (/etc/zshenv, /etc/zshrc and
+# /usr/share/alyss/zsh). bash stays installed for system scripts, but new users
+# get no shell startup files in /etc/skel.
+rm -f /etc/skel/.bashrc /etc/skel/.bash_profile /etc/skel/.bash_logout \
+    /etc/skel/.zshrc /etc/skel/.zprofile

@@ -26,7 +26,9 @@ required_files=(
     /usr/libexec/alyss/default-shell
     /usr/lib/systemd/system/alyss-default-shell.service
     /etc/xdg/kitty/kitty.conf
-    /etc/skel/.zshrc
+    /etc/zshenv
+    /etc/zshrc
+    /usr/share/alyss/zsh/zdotdir/.zshrc
     /etc/skel/.config/zsh/zsh_plugins.txt
 )
 for path in "${required_files[@]}"; do
@@ -65,9 +67,19 @@ if ! grep -qx 'SHELL=/usr/bin/zsh' /etc/default/useradd 2>/dev/null; then
     echo "ERROR: zsh is not the default shell for new users" >&2
     exit 1
 fi
-for file in /etc/skel/.bashrc /etc/skel/.bash_profile /etc/skel/.bash_logout; do
+if ! grep -qx 'ZDOTDIR=/usr/share/alyss/zsh/zdotdir' /etc/zshenv; then
+    echo "ERROR: /etc/zshenv does not set ZDOTDIR to the image configuration" >&2
+    exit 1
+fi
+if [[ "$(env -u ZDOTDIR zsh -c 'print -r -- "${ZDOTDIR:-}"')" != /usr/share/alyss/zsh/zdotdir ]]; then
+    echo "ERROR: zsh does not read ZDOTDIR from /etc/zshenv" >&2
+    exit 1
+fi
+for file in \
+    /etc/skel/.bashrc /etc/skel/.bash_profile /etc/skel/.bash_logout \
+    /etc/skel/.zshrc /etc/skel/.zprofile; do
     if [[ -e "${file}" ]]; then
-        echo "ERROR: bash startup file left for new users: ${file}" >&2
+        echo "ERROR: shell startup file left for new users: ${file}" >&2
         exit 1
     fi
 done
@@ -119,7 +131,8 @@ done
 install -m 0644 "${workdir}/plugins.zsh" "${plugins_static}"
 
 for file in \
-    /etc/skel/.zshrc \
+    /etc/zshenv \
+    /usr/share/alyss/zsh/zdotdir/.zshrc \
     /usr/share/alyss/zsh/default-colors.zsh \
     "${plugins_static}"; do
     zsh -n "${file}"
@@ -144,3 +157,19 @@ if grep -Eq '@[A-Z_]+@' "${test_home}/.config/starship.toml"; then
     exit 1
 fi
 grep -q "^typeset -g ALYSS_COLOR_ACCENT='#" "${test_home}/.config/zsh/mandara.zsh"
+
+# The interactive shell must load the image configuration even when the home
+# directory has an old .zshrc (for example from zsh-newuser-install).
+printf 'HOME_ZSHRC_LOADED=1\n' > "${test_home}/.zshrc"
+if ! env -u ZDOTDIR HOME="${test_home}" zsh -i -c '
+    [[ -z "${HOME_ZSHRC_LOADED:-}" ]] || exit 10
+    alias ll >/dev/null 2>&1 || exit 11
+    [[ "${PROMPT}" == *starship* ]] || exit 12
+    (( $+functions[prompt_starship_precmd] )) || exit 13
+    (( $+functions[_zsh_autosuggest_start] )) || exit 14
+    (( $+functions[history-substring-search-up] )) || exit 15
+    (( $+functions[_zsh_highlight] )) || exit 16
+' </dev/null >/dev/null 2>&1; then
+    echo "ERROR: Zsh does not load the image configuration" >&2
+    exit 1
+fi

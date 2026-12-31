@@ -1,12 +1,16 @@
 # Alyss Zsh configuration.
+# Loaded for every user from /usr/share/alyss/zsh/zdotdir through ZDOTDIR in
+# /etc/zshenv. The image owns this setup, so no user configuration is needed.
 # Bundled plugins and defaults come from /usr/share/alyss/zsh and update with
-# the system image. User plugins go in ~/.config/zsh/zsh_plugins.txt.
+# the system image. Optional personal plugins go in ~/.config/zsh/zsh_plugins.txt.
 
 # --- Path and options -----------------------------------------------------
 typeset -U path PATH
-if [[ ":$PATH:" != *":$HOME/.local/bin:"* ]]; then
-    path=("$HOME/.local/bin" "$HOME/bin" $path)
-fi
+for dir in "$HOME/.local/bin" "$HOME/bin"; do
+    if [[ ":$PATH:" != *":$dir:"* ]]; then
+        path=("$dir" $path)
+    fi
+done
 export PATH
 
 HISTFILE="${XDG_STATE_HOME:-$HOME/.local/state}/zsh/history"
@@ -14,8 +18,8 @@ HISTSIZE=50000
 SAVEHIST=50000
 [[ -d "${HISTFILE:h}" ]] || mkdir -p "${HISTFILE:h}"
 setopt AUTO_CD AUTO_PUSHD PUSHD_IGNORE_DUPS HIST_IGNORE_ALL_DUPS \
-    HIST_REDUCE_BLANKS SHARE_HISTORY INC_APPEND_HISTORY EXTENDED_HISTORY \
-    INTERACTIVE_COMMENTS PROMPT_SUBST NO_BEEP
+    HIST_REDUCE_BLANKS HIST_IGNORE_SPACE SHARE_HISTORY INC_APPEND_HISTORY \
+    EXTENDED_HISTORY INTERACTIVE_COMMENTS PROMPT_SUBST NO_BEEP
 
 # --- Mandara palette ------------------------------------------------------
 # The user service alyss-shell-theme writes ~/.config/zsh/mandara.zsh and
@@ -43,6 +47,11 @@ unset zcomp_cache
 zstyle ':completion:*' menu select
 zstyle ':completion:*' group-name ''
 zstyle ':completion:*:descriptions' format '%F{yellow}-- %d --%f'
+zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}' \
+    'r:|[._-]=* r:|=*' 'l:|=* r:|=*'
+if [[ -n "${LS_COLORS:-}" ]]; then
+    zstyle ':completion:*' list-colors "${(s.:.)LS_COLORS}"
+fi
 
 # --- Autosuggestions (set before the plugin loads) ------------------------
 ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE="fg=${ALYSS_COLOR_MUTED}"
@@ -89,7 +98,7 @@ zstyle ':fzf-tab:complete:cd:*' fzf-preview 'eza -1 --color=always --group-direc
 
 # --- Tools ----------------------------------------------------------------
 export BAT_THEME='base16'
-export FZF_DEFAULT_OPTS='--height=60% --layout=reverse --border=rounded'
+export FZF_DEFAULT_OPTS="--height=60% --layout=reverse --border=rounded --color=bg+:${ALYSS_COLOR_SURFACE},bg:${ALYSS_COLOR_BG},fg:${ALYSS_COLOR_FG},fg+:${ALYSS_COLOR_FG},hl:${ALYSS_COLOR_ACCENT},hl+:${ALYSS_COLOR_ACCENT},header:${ALYSS_COLOR_YELLOW},info:${ALYSS_COLOR_CYAN},pointer:${ALYSS_COLOR_MAGENTA},marker:${ALYSS_COLOR_GREEN},prompt:${ALYSS_COLOR_ACCENT},spinner:${ALYSS_COLOR_YELLOW}"
 if command -v fzf >/dev/null 2>&1; then
     source <(fzf --zsh)
 fi
@@ -97,7 +106,7 @@ if command -v zoxide >/dev/null 2>&1; then
     eval "$(zoxide init zsh)"
 fi
 
-# --- Aliases --------------------------------------------------------------
+# --- Aliases and helpers --------------------------------------------------
 alias ls='eza --group-directories-first'
 alias ll='eza --long --header --group-directories-first'
 alias la='eza --long --all --header --group-directories-first'
@@ -107,6 +116,15 @@ alias ..='cd ..'
 alias ...='cd ../..'
 alias df='df -h'
 alias free='free -h'
+alias top='btop'
+alias g='git'
+alias gs='git status --short --branch'
+alias gd='git diff'
+alias gl='git log --oneline --graph --decorate -20'
+
+mkcd() {
+    mkdir -p -- "$1" && cd -- "$1"
+}
 
 # --- Prompt ---------------------------------------------------------------
 if command -v starship >/dev/null 2>&1; then
