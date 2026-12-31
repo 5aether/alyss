@@ -1,13 +1,19 @@
 [Unit]
-Description=Watch the Mandara theme for Zsh and Starship colors
+Description=Watch the Mandara theme for Zsh, Starship and fastfetch colors
 
 [Path]
-PathChanged=%h/.config/gtk-4.0/noctalia.css
-PathChanged=%h/.config/gtk-4.0/mandara-colors.css
-PathChanged=%h/.config/gtk-3.0/noctalia.css
-PathChanged=%h/.config/gtk-3.0/mandara-colors.css
-PathChanged=%h/.config/kitty/themes/mandara.conf
-PathChanged=%h/.config/kitty/themes/noctalia.conf
+# Mandara replaces its generated theme files atomically, so watch the
+# directories too. A watch on the old file inode can miss a theme change.
+PathChanged=%h/.config/gtk-4.0
+PathChanged=%h/.config/gtk-3.0
+PathChanged=%h/.config/kitty/themes
+PathChanged=%h/.config/mandara/generated
+PathModified=%h/.config/gtk-4.0/noctalia.css
+PathModified=%h/.config/gtk-4.0/mandara-colors.css
+PathModified=%h/.config/gtk-3.0/noctalia.css
+PathModified=%h/.config/gtk-3.0/mandara-colors.css
+PathModified=%h/.config/kitty/themes/mandara.conf
+PathModified=%h/.config/kitty/themes/noctalia.conf
 Unit=alyss-shell-theme.service
 
 [Install]

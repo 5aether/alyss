@@ -22,12 +22,39 @@ setopt AUTO_CD AUTO_PUSHD PUSHD_IGNORE_DUPS HIST_IGNORE_ALL_DUPS \
     EXTENDED_HISTORY INTERACTIVE_COMMENTS PROMPT_SUBST NO_BEEP
 
 # --- Mandara palette ------------------------------------------------------
-# The user service alyss-shell-theme writes ~/.config/zsh/mandara.zsh and
-# ~/.config/starship.toml from the GTK4 and kitty colors of the active
-# Mandara look. Run it here as well if the shell starts before the service.
-if [[ ! -r "$HOME/.config/zsh/mandara.zsh" || ! -r "$HOME/.config/starship.toml" ]]; then
+# The user service alyss-shell-theme writes ~/.config/zsh/mandara.zsh,
+# ~/.config/starship.toml and ~/.config/fastfetch/config.jsonc from the GTK4
+# and kitty colors of the active Mandara look. Run it here as well when a
+# theme source is newer than the generated files, so a new shell always uses
+# the current look even if the user service has not run yet.
+gen_zsh="$HOME/.config/zsh/mandara.zsh"
+gen_starship="$HOME/.config/starship.toml"
+gen_fastfetch="$HOME/.config/fastfetch/config.jsonc"
+theme_stale=0
+if [[ ! -r "$gen_zsh" || ! -r "$gen_starship" || ! -r "$gen_fastfetch" ]]; then
+    theme_stale=1
+else
+    for theme_source in \
+        "$HOME/.config/gtk-4.0/noctalia.css" \
+        "$HOME/.config/gtk-4.0/mandara-colors.css" \
+        "$HOME/.config/gtk-3.0/noctalia.css" \
+        "$HOME/.config/gtk-3.0/mandara-colors.css" \
+        "$HOME/.config/kitty/themes/mandara.conf" \
+        "$HOME/.config/kitty/themes/noctalia.conf"; do
+        if [[ -r "$theme_source" ]]; then
+            if [[ "$theme_source" -nt "$gen_zsh" ||
+                "$theme_source" -nt "$gen_starship" ||
+                "$theme_source" -nt "$gen_fastfetch" ]]; then
+                theme_stale=1
+                break
+            fi
+        fi
+    done
+fi
+if (( theme_stale )); then
     /usr/libexec/alyss/shell-theme >/dev/null 2>&1 || true
 fi
+unset gen_zsh gen_starship gen_fastfetch theme_stale theme_source
 if [[ -r "$HOME/.config/zsh/mandara.zsh" ]]; then
     source "$HOME/.config/zsh/mandara.zsh"
 else
@@ -75,11 +102,11 @@ bindkey '^[OB' history-substring-search-down
 
 typeset -gA ZSH_HIGHLIGHT_STYLES
 ZSH_HIGHLIGHT_STYLES[default]='none'
-ZSH_HIGHLIGHT_STYLES[command]="fg=${ALYSS_COLOR_GREEN},bold"
-ZSH_HIGHLIGHT_STYLES[builtin]="fg=${ALYSS_COLOR_CYAN}"
-ZSH_HIGHLIGHT_STYLES[alias]="fg=${ALYSS_COLOR_GREEN}"
-ZSH_HIGHLIGHT_STYLES[function]="fg=${ALYSS_COLOR_GREEN}"
-ZSH_HIGHLIGHT_STYLES[hashed-command]="fg=${ALYSS_COLOR_GREEN}"
+ZSH_HIGHLIGHT_STYLES[command]="fg=${ALYSS_COLOR_ACCENT},bold"
+ZSH_HIGHLIGHT_STYLES[builtin]="fg=${ALYSS_COLOR_BLUE}"
+ZSH_HIGHLIGHT_STYLES[alias]="fg=${ALYSS_COLOR_ACCENT}"
+ZSH_HIGHLIGHT_STYLES[function]="fg=${ALYSS_COLOR_ACCENT}"
+ZSH_HIGHLIGHT_STYLES[hashed-command]="fg=${ALYSS_COLOR_ACCENT}"
 ZSH_HIGHLIGHT_STYLES[precommand]="fg=${ALYSS_COLOR_MAGENTA}"
 ZSH_HIGHLIGHT_STYLES[path]="fg=${ALYSS_COLOR_BLUE},underline"
 ZSH_HIGHLIGHT_STYLES[path_pathseparator]="fg=${ALYSS_COLOR_MUTED}"
@@ -97,8 +124,47 @@ zstyle ':fzf-tab:*' use-fzf-default-opts yes
 zstyle ':fzf-tab:complete:cd:*' fzf-preview 'eza -1 --color=always --group-directories-first $realpath'
 
 # --- Tools ----------------------------------------------------------------
-export BAT_THEME='base16'
-export FZF_DEFAULT_OPTS="--height=60% --layout=reverse --border=rounded --color=bg+:${ALYSS_COLOR_SURFACE},bg:${ALYSS_COLOR_BG},fg:${ALYSS_COLOR_FG},fg+:${ALYSS_COLOR_FG},hl:${ALYSS_COLOR_ACCENT},hl+:${ALYSS_COLOR_ACCENT},header:${ALYSS_COLOR_YELLOW},info:${ALYSS_COLOR_CYAN},pointer:${ALYSS_COLOR_MAGENTA},marker:${ALYSS_COLOR_GREEN},prompt:${ALYSS_COLOR_ACCENT},spinner:${ALYSS_COLOR_YELLOW}"
+# The bat "ansi" theme uses the terminal colors, which follow Mandara through
+# the kitty theme.
+export BAT_THEME='ansi'
+
+# Match eza colors to the Mandara palette.
+_alyss_sgr() {
+    local hex=${1#\#} weight=${2:-}
+    REPLY="38;2;$(( 16#${hex[1,2]} ));$(( 16#${hex[3,4]} ));$(( 16#${hex[5,6]} ))"
+    [[ -n "$weight" ]] && REPLY="${weight};${REPLY}"
+}
+_alyss_eza_add() {
+    _alyss_sgr "$2" "${3:-}"
+    EZA_COLORS+="${EZA_COLORS:+:}$1=$REPLY"
+}
+EZA_COLORS=''
+_alyss_eza_add di "$ALYSS_COLOR_ACCENT" 1
+_alyss_eza_add ln "$ALYSS_COLOR_CYAN"
+_alyss_eza_add ex "$ALYSS_COLOR_GREEN"
+_alyss_eza_add pi "$ALYSS_COLOR_YELLOW"
+_alyss_eza_add so "$ALYSS_COLOR_MAGENTA"
+_alyss_eza_add bd "$ALYSS_COLOR_YELLOW" 1
+_alyss_eza_add cd "$ALYSS_COLOR_YELLOW" 1
+_alyss_eza_add su "$ALYSS_COLOR_RED"
+_alyss_eza_add sg "$ALYSS_COLOR_RED"
+_alyss_eza_add tw "$ALYSS_COLOR_BLUE" 1
+_alyss_eza_add ow "$ALYSS_COLOR_BLUE" 1
+_alyss_eza_add or "$ALYSS_COLOR_RED"
+_alyss_eza_add hd "$ALYSS_COLOR_ACCENT" 1
+_alyss_eza_add lp "$ALYSS_COLOR_CYAN"
+_alyss_eza_add da "$ALYSS_COLOR_MUTED"
+_alyss_eza_add sn "$ALYSS_COLOR_GREEN"
+_alyss_eza_add sb "$ALYSS_COLOR_GREEN"
+_alyss_eza_add ga "$ALYSS_COLOR_GREEN"
+_alyss_eza_add gm "$ALYSS_COLOR_YELLOW"
+_alyss_eza_add gd "$ALYSS_COLOR_RED"
+_alyss_eza_add gv "$ALYSS_COLOR_CYAN"
+_alyss_eza_add gt "$ALYSS_COLOR_MAGENTA"
+export EZA_COLORS
+unset -f _alyss_eza_add _alyss_sgr
+
+export FZF_DEFAULT_OPTS="--height=60% --layout=reverse --border=rounded --color=bg+:${ALYSS_COLOR_SURFACE},bg:${ALYSS_COLOR_BG},fg:${ALYSS_COLOR_FG},fg+:${ALYSS_COLOR_FG},hl:${ALYSS_COLOR_ACCENT},hl+:${ALYSS_COLOR_ACCENT},header:${ALYSS_COLOR_ACCENT},info:${ALYSS_COLOR_BLUE},pointer:${ALYSS_COLOR_ACCENT},marker:${ALYSS_COLOR_GREEN},prompt:${ALYSS_COLOR_ACCENT},spinner:${ALYSS_COLOR_YELLOW}"
 if command -v fzf >/dev/null 2>&1; then
     source <(fzf --zsh)
 fi
@@ -107,17 +173,18 @@ if command -v zoxide >/dev/null 2>&1; then
 fi
 
 # --- Aliases and helpers --------------------------------------------------
-alias ls='eza --group-directories-first'
-alias ll='eza --long --header --group-directories-first'
-alias la='eza --long --all --header --group-directories-first'
+alias ls='eza --group-directories-first --color=auto --classify=auto'
+alias ll='eza --long --header --group-directories-first --smart-group'
+alias la='eza --long --all --header --group-directories-first --smart-group'
 alias lt='eza --tree --level=2 --group-directories-first'
-alias cat='bat --paging=never --style=plain'
+alias tree='eza --tree --group-directories-first'
+alias lg='eza --long --header --group-directories-first --smart-group --git'
+alias cat='bat --paging=never --style=auto'
 alias ..='cd ..'
 alias ...='cd ../..'
 alias df='df -h'
 alias free='free -h'
 alias top='btop'
-alias tree='eza --tree --group-directories-first'
 alias ip='ip -color=auto'
 alias ports='ss -tulpn'
 alias g='git'
@@ -140,7 +207,7 @@ mkcd() {
 if command -v starship >/dev/null 2>&1; then
     eval "$(starship init zsh)"
 else
-    PROMPT='%F{cyan}%~%f %# '
+    PROMPT='%F{blue}%~%f %# '
 fi
 
 # --- Kitty shell integration ----------------------------------------------

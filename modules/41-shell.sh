@@ -21,6 +21,8 @@ required_files=(
     "${plugins_file}"
     /usr/share/alyss/zsh/default-colors.zsh
     /usr/share/alyss/starship/starship.toml.in
+    /usr/share/alyss/fastfetch/config.jsonc.in
+    /etc/fastfetch/config.jsonc
     /usr/libexec/alyss/shell-theme
     /usr/libexec/alyss/kitty-theme-include
     /usr/libexec/alyss/default-shell
@@ -94,6 +96,16 @@ if ! grep -q '^geninclude /usr/libexec/alyss/kitty-theme-include' /etc/xdg/kitty
     echo "ERROR: kitty does not include the Mandara theme helper" >&2
     exit 1
 fi
+for watch in \
+    'PathChanged=%h/.config/gtk-4.0' \
+    'PathChanged=%h/.config/gtk-3.0' \
+    'PathChanged=%h/.config/kitty/themes' \
+    'PathChanged=%h/.config/mandara/generated'; do
+    if ! grep -qxF "${watch}" /usr/lib/systemd/user/alyss-shell-theme.path; then
+        echo "ERROR: the shell theme watcher misses: ${watch}" >&2
+        exit 1
+    fi
+done
 
 check_plugin() {
     local name=$1 entry=$2
@@ -146,27 +158,72 @@ for file in \
 done
 
 # Check the theme generator with a clean home: it must use the static Mandara
-# fallback, write both files and leave no template placeholder behind.
+# fallback, write all generated files and leave no template placeholder behind.
 test_home="${workdir}/home"
 mkdir -p "${test_home}"
 HOME="${test_home}" /usr/libexec/alyss/shell-theme
 for file in \
     "${test_home}/.config/zsh/mandara.zsh" \
-    "${test_home}/.config/starship.toml"; do
+    "${test_home}/.config/starship.toml" \
+    "${test_home}/.config/fastfetch/config.jsonc"; do
     if [[ ! -s "${file}" ]]; then
         echo "ERROR: shell-theme did not write ${file}" >&2
         exit 1
     fi
 done
 zsh -n "${test_home}/.config/zsh/mandara.zsh"
-if grep -Eq '@[A-Z_]+@' "${test_home}/.config/starship.toml"; then
-    echo "ERROR: shell-theme left a placeholder in starship.toml" >&2
+python3 -m json.tool "${test_home}/.config/fastfetch/config.jsonc" >/dev/null
+if grep -Eq '@[A-Z_]+@' \
+    "${test_home}/.config/starship.toml" \
+    "${test_home}/.config/fastfetch/config.jsonc"; then
+    echo "ERROR: shell-theme left a placeholder in a generated file" >&2
     exit 1
 fi
 grep -q "^typeset -g ALYSS_COLOR_ACCENT='#" "${test_home}/.config/zsh/mandara.zsh"
+grep -q 'fg:accent' "${test_home}/.config/starship.toml"
+if grep -q 'fg:green' "${test_home}/.config/starship.toml"; then
+    echo "ERROR: the Starship prompt does not follow the Mandara accent color" >&2
+    exit 1
+fi
+grep -q '38;2;' "${test_home}/.config/fastfetch/config.jsonc"
 
-# The interactive shell must load the image configuration even when the home
-# directory has an old .zshrc (for example from zsh-newuser-install).
+# The shell must follow the colors Mandara writes, not only the fallback.
+mkdir -p \
+    "${test_home}/.config/gtk-4.0" \
+    "${test_home}/.config/gtk-3.0" \
+    "${test_home}/.config/kitty/themes"
+cat > "${test_home}/.config/gtk-4.0/noctalia.css" <<'CSS'
+@define-color window_bg_color #141218;
+@define-color window_fg_color #e6e0e9;
+@define-color accent_bg_color #cfbdfe;
+@define-color accent_fg_color #36265d;
+@define-color card_bg_color #211f24;
+CSS
+printf '@import url("noctalia.css");\n' > "${test_home}/.config/gtk-4.0/gtk.css"
+cat > "${test_home}/.config/kitty/themes/noctalia.conf" <<'CONF'
+background #141218
+foreground #e6e0e9
+cursor #cfbdfe
+cursor_text_color #36265d
+color8 #948f99
+color9 #ff9cac
+color10 #68d7a1
+color11 #eeb154
+color12 #a1baff
+color13 #dda4f7
+color14 #37d2f2
+CONF
+HOME="${test_home}" /usr/libexec/alyss/shell-theme
+grep -qx "typeset -g ALYSS_COLOR_ACCENT='#cfbdfe'" \
+    "${test_home}/.config/zsh/mandara.zsh"
+grep -q '^accent = "#cfbdfe"' "${test_home}/.config/starship.toml"
+grep -q '38;2;207;189;254' "${test_home}/.config/fastfetch/config.jsonc"
+
+# A new interactive shell must refresh the generated colors when a Mandara
+# theme file is newer than the generated files, and ignore an old ~/.zshrc
+# (for example from zsh-newuser-install).
+sleep 1
+sed -i 's/#cfbdfe/#b4a0ff/' "${test_home}/.config/gtk-4.0/noctalia.css"
 printf 'HOME_ZSHRC_LOADED=1\n' > "${test_home}/.zshrc"
 if ! env -u ZDOTDIR HOME="${test_home}" zsh -i -c '
     [[ -z "${HOME_ZSHRC_LOADED:-}" ]] || exit 10
@@ -176,7 +233,14 @@ if ! env -u ZDOTDIR HOME="${test_home}" zsh -i -c '
     (( $+functions[_zsh_autosuggest_start] )) || exit 14
     (( $+functions[history-substring-search-up] )) || exit 15
     (( $+functions[_zsh_highlight] )) || exit 16
+    [[ "$(alias ls)" == *eza* ]] || exit 17
+    [[ "$(alias cat)" == *bat* ]] || exit 18
+    [[ -n "${EZA_COLORS:-}" ]] || exit 19
+    [[ "${BAT_THEME:-}" == ansi ]] || exit 20
+    [[ -s "$HOME/.config/fastfetch/config.jsonc" ]] || exit 21
 ' </dev/null >/dev/null 2>&1; then
     echo "ERROR: Zsh does not load the image configuration" >&2
     exit 1
 fi
+grep -qx "typeset -g ALYSS_COLOR_ACCENT='#b4a0ff'" \
+    "${test_home}/.config/zsh/mandara.zsh"
