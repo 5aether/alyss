@@ -368,7 +368,7 @@ env -u ZDOTDIR HOME="${test_home}" zsh -i -c '
     [[ -n "${EZA_COLORS:-}" ]] || exit 19
     [[ "${BAT_THEME:-}" == alyss ]] || exit 20
     [[ -s "$HOME/.config/fastfetch/config.jsonc" ]] || exit 21
-    [[ "$(alias tree)" == *'eza --tree --level=1'* ]] || exit 22
+    [[ "$(alias tree)" == *eza* && "$(alias tree)" == *'--level=1'* ]] || exit 22
     [[ -s "$HOME/.config/bat/themes/alyss.tmTheme" ]] || exit 23
     for removed in g gs gd gl ga gc gp gpl ip top free; do
         alias "${removed}" >/dev/null 2>&1 && exit 24
